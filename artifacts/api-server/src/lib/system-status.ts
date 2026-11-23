@@ -117,7 +117,9 @@ export function systemWarnings(input: WarningInput): SystemWarning[] {
   if (input.migrations && input.migrations.pending.length > 0) {
     warnings.push({
       severity: "warning",
-      message: `${input.migrations.pending.length} database migration(s) have not been applied: ${input.migrations.pending.join(", ")}. Restart the API server to apply them.`,
+      message: input.migrations.method === "schema"
+        ? `Production database checks failed: ${input.migrations.pending.join(", ")}. Publish pending schema changes; missing audit functions or triggers require the reviewed manual repair. Restarting alone will not fix this.`
+        : `${input.migrations.pending.length} database migration(s) have not been applied: ${input.migrations.pending.join(", ")}. Restart the API server to apply them.`,
     });
   }
   if (production && !config.cookieSecure) {

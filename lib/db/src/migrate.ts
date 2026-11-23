@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type { Db } from "./index";
+import { schemaReadiness } from "./schema-readiness";
 
 /**
  * Locate lib/db/migrations whether we run from source (tsx, vitest), from the
@@ -33,11 +34,13 @@ export async function runMigrations(db: Db, migrationsFolder = resolveMigrations
 }
 
 export interface MigrationStatus {
-  /** Migrations in the journal. */
+  /** Production counts structural checks, not executed SQL migrations. */
+  method?: "journal" | "schema";
+  /** Journal entries, or structural checks when method is "schema". */
   total: number;
-  /** …of which the database has applied. */
+  /** Applied journal entries, or passing structural checks. */
   applied: number;
-  /** Journal tags not yet applied, in journal order. Empty on a healthy deployment. */
+  /** Unapplied journal tags, or failed structural check labels. */
   pending: string[];
   /** The newest applied migration and the date it was authored (the journal's `when`). */
   latestApplied: { tag: string; authoredAt: string } | null;
@@ -56,6 +59,7 @@ interface JournalEntry {
  * bookkeeping table at all; that reads as "nothing applied", not as an error.
  */
 export async function migrationStatus(db: Db, migrationsFolder = resolveMigrationsDir()): Promise<MigrationStatus> {
+  if (process.env.NODE_ENV === "production") return schemaReadiness(db, migrationsFolder);
   const journal = JSON.parse(readFileSync(path.join(migrationsFolder, "meta", "_journal.json"), "utf8")) as {
     entries: JournalEntry[];
   };
@@ -69,6 +73,7 @@ export async function migrationStatus(db: Db, migrationsFolder = resolveMigratio
   const appliedEntries = journal.entries.filter((e) => appliedMillis.has(e.when));
   const latest = appliedEntries[appliedEntries.length - 1];
   return {
+    method: "journal",
     total: journal.entries.length,
     applied: appliedEntries.length,
     pending: journal.entries.filter((e) => !appliedMillis.has(e.when)).map((e) => e.tag),

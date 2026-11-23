@@ -259,6 +259,7 @@ export interface MigrationStatus {
   applied: number;
   pending: string[];
   latestApplied: { tag: string; authoredAt: string } | null;
+  method?: "journal" | "schema";
 }
 
 export interface SystemStatus {
