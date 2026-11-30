@@ -94,7 +94,7 @@ export const UpdateRequirementResponse = zod.object({
  * @summary List recorded staff credentials
  */
 export const ListStaffCredentialsQueryParams = zod.object({
-  "staffId": zod.coerce.string().optional().describe('Narrow to one staff member. An id outside the caller\'s organization narrows to an empty list.')
+  "staffId": zod.uuid().optional().describe('Narrow to one staff member. An id outside the caller\'s organization narrows to an empty list.')
 })
 
 export const ListStaffCredentialsResponseItem = zod.object({

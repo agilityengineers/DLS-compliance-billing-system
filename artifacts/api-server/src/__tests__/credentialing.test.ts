@@ -282,6 +282,43 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
       ]);
     });
 
+    it("answers a staffId that is not a UUID with a 400, not a server error", async () => {
+      // staff_id is a uuid column, so these must be refused before the query:
+      // PostgreSQL would reject each one, and the caller would get a 500.
+      const malformed = [
+        "not-a-uuid",
+        "",
+        "42",
+        `${vega}0`,
+        vega.replaceAll("-", ""),
+        `${vega}' or '1'='1`,
+      ];
+      for (const staffId of malformed) {
+        const { status, body } = await api(
+          "GET", `/api/staff-credentials?staffId=${encodeURIComponent(staffId)}`, undefined, adminCookie
+        );
+        expect({ staffId, status, body }).toEqual({ staffId, status: 400, body: { error: "Invalid staff id." } });
+      }
+
+      // A repeated parameter is not one id either.
+      const twice = await api("GET", `/api/staff-credentials?staffId=${vega}&staffId=${price}`, undefined, adminCookie);
+      expect(twice.status).toBe(400);
+      expect(twice.body).toEqual({ error: "Invalid staff id." });
+
+      // It is the id that is wrong, whoever asks — including a provider
+      // account, which has no organization and would otherwise get [].
+      const asProvider = await api("GET", "/api/staff-credentials?staffId=not-a-uuid", undefined, superCookie);
+      expect(asProvider.status).toBe(400);
+    });
+
+    it("still reads a well-formed id in either letter case", async () => {
+      const { status, body } = await api(
+        "GET", `/api/staff-credentials?staffId=${vega.toUpperCase()}`, undefined, adminCookie
+      );
+      expect(status).toBe(200);
+      expect((body as Row[]).map((r) => r.staff_id)).toEqual([vega]);
+    });
+
     describe("one organization cannot read another's", () => {
       it("serves the whole roster of the caller's organization, and only that", async () => {
         const { status, body } = await api("GET", "/api/staff-credentials", undefined, adminCookie);
