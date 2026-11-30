@@ -395,7 +395,7 @@ export const getListStaffCredentialsQueryKey = (params?: ListStaffCredentialsPar
     }
 
 
-export const getListStaffCredentialsQueryOptions = <TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<unknown>>(params?: ListStaffCredentialsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export const getListStaffCredentialsQueryOptions = <TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<Error>>(params?: ListStaffCredentialsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -414,10 +414,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListStaffCredentialsQueryResult = NonNullable<Awaited<ReturnType<typeof listStaffCredentials>>>
-export type ListStaffCredentialsQueryError = ErrorType<unknown>
+export type ListStaffCredentialsQueryError = ErrorType<Error>
 
 
-export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<unknown>>(
+export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<Error>>(
  params: undefined |  ListStaffCredentialsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listStaffCredentials>>,
@@ -427,7 +427,7 @@ export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listSt
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<unknown>>(
+export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<Error>>(
  params?: ListStaffCredentialsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listStaffCredentials>>,
@@ -437,7 +437,7 @@ export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listSt
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<unknown>>(
+export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<Error>>(
  params?: ListStaffCredentialsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -445,7 +445,7 @@ export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listSt
  * @summary List recorded staff credentials
  */
 
-export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<unknown>>(
+export function useListStaffCredentials<TData = Awaited<ReturnType<typeof listStaffCredentials>>, TError = ErrorType<Error>>(
  params?: ListStaffCredentialsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStaffCredentials>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {

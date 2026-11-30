@@ -142,6 +142,9 @@ export function credentialingRouter(db: Db): IRouter {
   // no organization, so it is served to nobody; a staffId from another
   // organization narrows to an empty list rather than to that person's rows.
   router.get("/staff-credentials", requireAuth, async (req, res) => {
+    // The contract declares staffId as a UUID, so anything else stops here.
+    // staff_id is a uuid column: let a malformed id through and PostgreSQL
+    // rejects the comparison, which the caller would see as a 500.
     const query = ListStaffCredentialsQueryParams.safeParse(req.query);
     if (!query.success) {
       res.status(400).json({ error: "Invalid staff id." });
