@@ -90,11 +90,11 @@ export const UpdateRequirementResponse = zod.object({
 
 
 /**
- * Evidence rows. Absence of a row means the requirement has not been started — it never means the credential is held.
+ * Evidence rows for the staff of the caller's organization, and only that organization. Absence of a row means the requirement has not been started — it never means the credential is held.
  * @summary List recorded staff credentials
  */
 export const ListStaffCredentialsQueryParams = zod.object({
-  "staffId": zod.coerce.string().optional().describe('Narrow to one staff member')
+  "staffId": zod.coerce.string().optional().describe('Narrow to one staff member. An id outside the caller\'s organization narrows to an empty list.')
 })
 
 export const ListStaffCredentialsResponseItem = zod.object({
