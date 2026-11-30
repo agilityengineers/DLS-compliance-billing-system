@@ -39,9 +39,9 @@ export function healthRouter(db: Db): IRouter {
       const providerAccount = owner !== undefined;
       const ready = migrated && providerAccount;
       res.status(ready ? 200 : 503).json({
-        status: ready ? "ready" : !migrated ? "migrations_pending" : "setup_required",
+        status: ready ? "ready" : !migrated ? (migrations.method === "schema" ? "schema_incomplete" : "migrations_pending") : "setup_required",
         database: { ok: true, latencyMs },
-        migrations: { applied: migrations.applied, total: migrations.total, pending: migrations.pending },
+        migrations: { method: migrations.method, applied: migrations.applied, total: migrations.total, pending: migrations.pending },
         /** False until the first provider account exists (SUPER_ADMIN_PASSWORD at first boot). */
         providerAccount,
       });

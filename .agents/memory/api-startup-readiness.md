@@ -39,3 +39,15 @@ leave genuinely unapplied migrations for the normal runner. Never blindly mark
 all migrations applied or use this development repair path on production.
 When comparing PGlite with older PostgreSQL versions, NOT NULL may appear as
 named catalog constraints only in PGlite; compare column nullability instead.
+
+Production readiness must use live schema and audit-protection checks, not the
+presence of migration-journal rows; development retains journal-based checks.
+
+**Why:** The owner approved correcting the false migration warning after the
+manual production audit repair. Managed Publish installs supported structures
+without executing the SQL journal or copying its records.
+
+**How to apply:** Fail closed on missing required structures and protections.
+Label structural checks separately from migration counts. Do not backfill
+journal rows to silence warnings or claim structural checks prove full audit
+chain integrity; the dedicated verifier handles integrity.

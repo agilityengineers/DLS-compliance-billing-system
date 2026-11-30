@@ -126,10 +126,12 @@ export function SystemStatusPanel() {
             )}
           </Row>
           <Row label="PostgreSQL">{data.database.serverVersion ?? "—"}</Row>
-          <Row label="Migrations">{m ? `${m.applied} of ${m.total} applied` : "—"}</Row>
-          <Row label="Latest">
+          <Row label={m?.method === "schema" ? "Schema & audit protections" : "Migrations"}>{m ? `${m.applied} of ${m.total} ${m.method === "schema" ? "checks passed" : "applied"}` : "—"}</Row>
+          {m?.method === "schema" ? (
+            <Row label="Verification">Live structure checks; full audit-chain verification is reported separately.</Row>
+          ) : <Row label="Latest">
             {m?.latestApplied ? <code className="rounded bg-muted px-1 text-xs">{m.latestApplied.tag}</code> : "—"}
-          </Row>
+          </Row>}
           {m && m.pending.length > 0 && (
             <Row label="Pending"><span className="text-destructive">{m.pending.join(", ")}</span></Row>
           )}
