@@ -8,9 +8,7 @@ import { useRef, useState } from "react";
 import {
   CLIENT_GENDERS,
   CLIENT_STATUSES,
-  GUARDIANSHIP_STATUSES,
   GUARDIAN_REQUIRED_STATUSES,
-  REP_PAYEE_STATUSES,
   MARITAL_STATUSES,
   clientsApi,
   type ClientDiagnosis,
@@ -28,6 +26,7 @@ import { DiagnosisEntry, type DiagnosisEntryHandle } from "./diagnosis-entry";
 import { selectClass } from "./format";
 import { ClientCareTeam } from "./client-care-team";
 import { GuardianshipPapers, RepPayeePapers } from "./guardianship-papers";
+import { GuardianFields, RepPayeeFields } from "./guardian-fields";
 
 type Draft = {
   firstName: string;
@@ -193,6 +192,11 @@ export function ClientRecordForm({
     setSaved(false);
     setDraft((d) => ({ ...d, [key]: e.target.type === "number" ? Number(e.target.value) : e.target.value }));
   };
+  /** For the guardian and rep payee questions, which hand back a field and its new value. */
+  const setField = (key: keyof Draft, value: string) => {
+    setSaved(false);
+    setDraft((d) => ({ ...d, [key]: value }));
+  };
   const needsGuardian = GUARDIAN_REQUIRED_STATUSES.includes(draft.guardianshipStatus);
   const isRepPayee = draft.repPayeeStatus === "Rep payee";
   const text = (id: keyof Draft, label: string, type = "text", extra: Partial<React.InputHTMLAttributes<HTMLInputElement>> = {}) => (
@@ -255,14 +259,6 @@ export function ClientRecordForm({
           {text("genderIdentity", "Gender identity")}
           {text("medicaidId", "Medicaid ID")}
           {text("accountCode", "Account code")}
-          <Field id="client-guardianshipStatus" label="Guardianship">
-            <select id="client-guardianshipStatus" className={selectClass} value={draft.guardianshipStatus} onChange={set("guardianshipStatus")}>
-              <option value="">Not recorded</option>
-              {GUARDIANSHIP_STATUSES.map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </select>
-          </Field>
           <Field id="client-maritalStatus" label="Marital status">
             <select id="client-maritalStatus" className={selectClass} value={draft.maritalStatus} onChange={set("maritalStatus")}>
               <option value="">Not recorded</option>
@@ -276,60 +272,20 @@ export function ClientRecordForm({
         </div>
       </section>
 
-      {needsGuardian && (
-        <section className="rounded-card border border-border bg-card" aria-labelledby="client-guardian-heading">
-          <h2 id="client-guardian-heading" className="border-b border-border px-4 py-3 font-medium">Guardian</h2>
-          <p className="px-4 pt-3 text-sm text-muted-foreground">
-            Who decides for {draft.firstName || "this client"} and how to reach them. Name, phone and email are required while guardianship is
-            “{draft.guardianshipStatus}”. Upload the guardianship papers below.
-          </p>
-          <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-            {text("guardianName", "Guardian name", "text", { required: true, autoComplete: "off" })}
-            {text("guardianRelationship", "Relationship to client", "text", { placeholder: "Mother, brother, public guardian…" })}
-            {text("guardianPhone", "Guardian phone", "tel", { required: true })}
-            {text("guardianEmail", "Guardian email", "email", { required: true })}
-            {text("guardianAddress1", "Guardian address", "text")}
-            {text("guardianAddress2", "Address line 2")}
-            {text("guardianCity", "City")}
-            {text("guardianState", "State", "text", { maxLength: 2, placeholder: "CO" })}
-            {text("guardianZip", "ZIP", "text", { maxLength: 10 })}
-          </div>
-          <GuardianshipPapers clientId={client.id} today={today} />
-        </section>
-      )}
+      <section className="rounded-card border border-border bg-card" aria-labelledby="client-guardian-heading">
+        <h2 id="client-guardian-heading" className="border-b border-border px-4 py-3 font-medium">Guardian</h2>
+        <div className="p-4">
+          <GuardianFields value={draft} onChange={setField} firstName={draft.firstName} />
+        </div>
+        {needsGuardian && <GuardianshipPapers clientId={client.id} today={today} />}
+      </section>
 
       <section className="rounded-card border border-border bg-card" aria-labelledby="client-rep-payee-heading">
         <h2 id="client-rep-payee-heading" className="border-b border-border px-4 py-3 font-medium">Rep payee</h2>
-        <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Field id="client-repPayeeStatus" label="Rep payee">
-            <select id="client-repPayeeStatus" className={selectClass} value={draft.repPayeeStatus} onChange={set("repPayeeStatus")}>
-              <option value="">Not recorded</option>
-              {REP_PAYEE_STATUSES.map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </select>
-          </Field>
+        <div className="p-4">
+          <RepPayeeFields value={draft} onChange={setField} firstName={draft.firstName} />
         </div>
-        {isRepPayee && (
-          <>
-            <p className="px-4 text-sm text-muted-foreground">
-              Who receives and manages {draft.firstName ? `${draft.firstName}’s` : "the client’s"} benefits. Name, phone and email are required; add the
-              payee or account number when the arrangement has one. Upload the paperwork below.
-            </p>
-            <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-              {text("repPayeeName", "Rep payee name", "text", { required: true, autoComplete: "off" })}
-              {text("repPayeeNumber", "Payee / account number")}
-              {text("repPayeePhone", "Rep payee phone", "tel", { required: true })}
-              {text("repPayeeEmail", "Rep payee email", "email", { required: true })}
-              {text("repPayeeAddress1", "Rep payee address")}
-              {text("repPayeeAddress2", "Address line 2")}
-              {text("repPayeeCity", "City")}
-              {text("repPayeeState", "State", "text", { maxLength: 2, placeholder: "CO" })}
-              {text("repPayeeZip", "ZIP", "text", { maxLength: 10 })}
-            </div>
-            <RepPayeePapers clientId={client.id} today={today} />
-          </>
-        )}
+        {isRepPayee && <RepPayeePapers clientId={client.id} today={today} />}
       </section>
 
       <section className="rounded-card border border-border bg-card">
@@ -392,7 +348,8 @@ export function ClientRecordForm({
         </div>
         {caseManagerNote && <p className="px-4 pb-2 text-xs text-foreground" role="status">{caseManagerNote}</p>}
         <p className="px-4 pb-4 text-xs text-muted-foreground">
-          Claim readiness still reads these weekly caps. Record the authorization itself, with its number and period, on the Authorizations tab.
+          Add each service, with its start date and approved amount, on the Services &amp; authorizations tab. Where a service there has a
+          weekly amount, claim readiness uses it for visits inside its dates; these weekly figures apply when no such service is on file.
         </p>
         {careTeam && (
           <ClientCareTeam

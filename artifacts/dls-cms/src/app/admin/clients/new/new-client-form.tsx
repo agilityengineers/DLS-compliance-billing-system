@@ -1,5 +1,12 @@
 // app/admin/clients/new/page.tsx — intake form with live age + diagnosis count
 // and the face-sheet photo, which is uploaded once the record exists.
+//
+// Intake asks the two questions every chart needs answered — does the client
+// have a guardian, and a rep payee — and, on a yes, who that is. It also takes
+// the care team: the case manager and the other agencies serving the client,
+// as many as there are — and the services the client is starting with, each
+// with its start date and hours or units. All of it is saved with the record
+// in one write.
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -8,10 +15,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { clientsApi } from "@/lib/api/admin";
+import {
+  AUTHORIZATION_SERVICE_LABELS,
+  CARE_TEAM_CONTACT_KINDS,
+  CLIENT_CONTACT_KIND_LABELS,
+  clientsApi,
+  type ClientAuthorizationInput,
+  type ClientContactInput,
+} from "@/lib/api/admin";
+import { ServiceForm, emptyService, serviceAmount } from "@/components/admin/clients/client-authorizations-tab";
+import { formatDate } from "@/components/admin/clients/format";
 import { errorMessage } from "@/lib/api/client";
 import { PHOTO_ACCEPT, PhotoFrame, photoProblem } from "@/components/admin/clients/client-photo";
 import { DiagnosisEntry, type DiagnosisDraft, type DiagnosisEntryHandle } from "@/components/admin/clients/diagnosis-entry";
+import { ContactForm, emptyContact } from "@/components/admin/clients/client-contacts-tab";
+import {
+  GuardianFields,
+  RepPayeeFields,
+  emptyGuardian,
+  emptyRepPayee,
+  hasGuardian,
+  hasRepPayee,
+  type GuardianDraft,
+  type RepPayeeDraft,
+} from "@/components/admin/clients/guardian-fields";
 import { createClientRecord } from "../actions";
 
 type Dx = DiagnosisDraft;
@@ -25,7 +52,28 @@ export interface IntakePrefill {
   phone: string;
 }
 
-export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: IntakePrefill; photoEnabled?: boolean } = {}) {
+/** Fields in a two-column grid, as the rest of the intake is laid out. */
+const INTAKE_GRID = "grid gap-4 sm:grid-cols-2";
+
+export function NewClientForm({
+  prefill,
+  photoEnabled = false,
+  detailsEnabled = false,
+  careTeamEnabled = false,
+  servicesEnabled = false,
+  today = "",
+}: {
+  prefill?: IntakePrefill;
+  photoEnabled?: boolean;
+  /** Guardian and rep payee are stored by the API, so they are asked only with real sign-in. */
+  detailsEnabled?: boolean;
+  /** The care team rides clients.contacts. */
+  careTeamEnabled?: boolean;
+  /** The services ride clients.authorizations; without it intake asks for the weekly figures instead. */
+  servicesEnabled?: boolean;
+  /** The agency's today (YYYY-MM-DD), the default start date for a service. */
+  today?: string;
+} = {}) {
   const router = useRouter();
   const [form, setForm] = useState({
     first_name: prefill?.first_name ?? "", middle_name: "", last_name: prefill?.last_name ?? "",
@@ -37,6 +85,15 @@ export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: Int
     case_manager_name: "", ccb_name: "",
     ccb_phone: "", ccb_email: "", ccb_address1: "", ccb_city: "", ccb_state: "", ccb_zip: ""
   });
+  const [guardian, setGuardian] = useState<GuardianDraft>(emptyGuardian);
+  const [repPayee, setRepPayee] = useState<RepPayeeDraft>(emptyRepPayee);
+  const [team, setTeam] = useState<ClientContactInput[]>([]);
+  /** Which team member's form is open: a new one, an existing one by position, or none. */
+  const [teamEditing, setTeamEditing] = useState<"new" | number | null>(null);
+  const [teamFormKey, setTeamFormKey] = useState(0);
+  const [services, setServices] = useState<ClientAuthorizationInput[]>([]);
+  const [serviceEditing, setServiceEditing] = useState<"new" | number | null>(null);
+  const [serviceFormKey, setServiceFormKey] = useState(0);
   const [diagnoses, setDiagnoses] = useState<Dx[]>([]);
   const dxEntry = useRef<DiagnosisEntryHandle>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,8 +134,26 @@ export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: Int
     }
     const allDiagnoses = pending.status === "ok" ? [...diagnoses, pending.value] : diagnoses;
     if (pending.status === "ok") setDiagnoses(allDiagnoses);
+    if (teamEditing !== null) {
+      setError("A care team member is still being typed in. Add them to the team or cancel before creating the client.");
+      return;
+    }
+    if (serviceEditing !== null) {
+      setError("A service is still being typed in. Add it or cancel before creating the client.");
+      return;
+    }
     setSaving(true);
-    const res = await createClientRecord({ ...form, active_diagnoses: allDiagnoses, source_lead_id: prefill?.lead_id });
+    // Only what was answered is sent: a "No" is recorded as such, and the
+    // details of a guardian or payee go only with a "Yes".
+    const extras = detailsEnabled
+      ? {
+          ...(hasGuardian(guardian.guardianshipStatus) === "yes" ? guardian : { guardianshipStatus: guardian.guardianshipStatus }),
+          ...(hasRepPayee(repPayee.repPayeeStatus) === "yes" ? repPayee : { repPayeeStatus: repPayee.repPayeeStatus }),
+          ...(careTeamEnabled && team.length > 0 ? { contacts: team } : {}),
+          ...(servicesEnabled && services.length > 0 ? { services } : {}),
+        }
+      : undefined;
+    const res = await createClientRecord({ ...form, active_diagnoses: allDiagnoses, source_lead_id: prefill?.lead_id, extras });
     if (!res.ok) { setSaving(false); setError(res.error ?? "Failed to save."); return; }
     const next = prefill ? `/admin/leads/${prefill.lead_id}` : res.id ? `/admin/clients/${res.id}` : "/admin/clients";
     // The photo needs the record to hang on, so it goes up second. If it
@@ -98,7 +173,7 @@ export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: Int
   }
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <h1 className="text-xl font-semibold">New client intake</h1>
       {prefill && (
         <p className="rounded-md bg-plum-soft p-3 text-sm text-plum">
@@ -176,8 +251,12 @@ export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: Int
           <div />
           <div className="space-y-1.5"><Label>Service plan start</Label><Input type="date" value={form.service_plan_start} onChange={set("service_plan_start")} /></div>
           <div className="space-y-1.5"><Label>Service plan end</Label><Input type="date" value={form.service_plan_end} onChange={set("service_plan_end")} /></div>
-          <div className="space-y-1.5"><Label>Authorized SCC hrs/week</Label><Input type="number" min={0} step={0.25} value={form.authorized_scc_hours_per_week} onChange={set("authorized_scc_hours_per_week")} /></div>
-          <div className="space-y-1.5"><Label>Authorized NMT trips/week</Label><Input type="number" min={0} value={form.authorized_nmt_trips_per_week} onChange={set("authorized_nmt_trips_per_week")} /></div>
+          {!servicesEnabled && (
+            <>
+              <div className="space-y-1.5"><Label>Authorized SCC hrs/week</Label><Input type="number" min={0} step={0.25} value={form.authorized_scc_hours_per_week} onChange={set("authorized_scc_hours_per_week")} /></div>
+              <div className="space-y-1.5"><Label>Authorized NMT trips/week</Label><Input type="number" min={0} value={form.authorized_nmt_trips_per_week} onChange={set("authorized_nmt_trips_per_week")} /></div>
+            </>
+          )}
           <div className="space-y-1.5"><Label>Case manager</Label><Input value={form.case_manager_name} onChange={set("case_manager_name")} /></div>
           <div className="space-y-1.5"><Label>Case Management Agency (CCB)</Label><Input value={form.ccb_name} onChange={set("ccb_name")} /></div>
           <div className="space-y-1.5"><Label>CCB phone</Label><Input type="tel" value={form.ccb_phone} onChange={set("ccb_phone")} /></div>
@@ -189,6 +268,210 @@ export function NewClientForm({ prefill, photoEnabled = false }: { prefill?: Int
             <div className="space-y-1.5"><Label>CCB ZIP</Label><Input maxLength={10} value={form.ccb_zip} onChange={set("ccb_zip")} /></div>
           </div>
         </div>
+
+        {detailsEnabled && (
+          <>
+            <fieldset className="rounded-lg border border-border p-4">
+              <legend className="px-1 text-sm font-medium">Guardian</legend>
+              <GuardianFields
+                idPrefix="intake"
+                requireAnswer
+                gridClass={INTAKE_GRID}
+                firstName={form.first_name.trim()}
+                value={guardian}
+                onChange={(field, value) => setGuardian((g) => ({ ...g, [field]: value }))}
+              />
+              {hasGuardian(guardian.guardianshipStatus) === "yes" && (
+                <p className="mt-3 text-xs text-muted-foreground">The guardianship papers are uploaded from the client&apos;s record once it exists.</p>
+              )}
+            </fieldset>
+
+            <fieldset className="rounded-lg border border-border p-4">
+              <legend className="px-1 text-sm font-medium">Rep payee</legend>
+              <RepPayeeFields
+                idPrefix="intake"
+                requireAnswer
+                gridClass={INTAKE_GRID}
+                firstName={form.first_name.trim()}
+                value={repPayee}
+                onChange={(field, value) => setRepPayee((r) => ({ ...r, [field]: value }))}
+              />
+              {hasRepPayee(repPayee.repPayeeStatus) === "yes" && (
+                <p className="mt-3 text-xs text-muted-foreground">The rep payee paperwork is uploaded from the client&apos;s record once it exists.</p>
+              )}
+            </fieldset>
+          </>
+        )}
+
+        {servicesEnabled && (
+          <fieldset className="space-y-3 rounded-lg border border-border p-4">
+            <legend className="px-1 text-sm font-medium">
+              Services <Badge variant="muted">{services.length}</Badge>
+            </legend>
+            <p className="text-sm text-muted-foreground">
+              What {form.first_name.trim() || "the client"} is starting with — SCC, transportation, job development and so on — each with the date it
+              starts and the hours or units approved. A service that joins the plan later is added from the client&apos;s record.
+            </p>
+            {serviceEditing === null && (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => { setServiceFormKey((k) => k + 1); setServiceEditing("new"); }}>
+                  Add service
+                </Button>
+              </div>
+            )}
+            {serviceEditing === "new" && (
+              <ServiceForm
+                key={`new-${serviceFormKey}`}
+                nested
+                simple
+                idPrefix="intake-service"
+                submitLabel="Add service"
+                initial={{
+                  ...emptyService(form.service_plan_start || form.admission_date || today),
+                  endDate: form.service_plan_end,
+                }}
+                busy={false}
+                onCancel={() => setServiceEditing(null)}
+                onSubmit={(service) => {
+                  setServices((list) => [...list, service]);
+                  setServiceEditing(null);
+                }}
+              />
+            )}
+            <ul className="divide-y divide-border rounded-md border border-border text-sm">
+              {services.map((s, i) =>
+                serviceEditing === i ? (
+                  <li key={i} className="p-2">
+                    <ServiceForm
+                      nested
+                      simple
+                      idPrefix="intake-service"
+                      submitLabel="Save service"
+                      initial={s}
+                      busy={false}
+                      onCancel={() => setServiceEditing(null)}
+                      onSubmit={(service) => {
+                        setServices((list) => list.map((x, j) => (j === i ? service : x)));
+                        setServiceEditing(null);
+                      }}
+                    />
+                  </li>
+                ) : (
+                  <li key={i} className="flex flex-wrap items-start justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-medium">{AUTHORIZATION_SERVICE_LABELS[s.service]}</div>
+                      <div className="flex flex-wrap gap-x-4 text-muted-foreground">
+                        <span>Starts {formatDate(s.startDate)} · ends {formatDate(s.endDate)}</span>
+                        <span>{serviceAmount(s)}</span>
+                        {s.authNumber && <span>Auth {s.authNumber}</span>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <Button type="button" size="sm" variant="ghost" disabled={serviceEditing !== null} onClick={() => setServiceEditing(i)}>Edit</Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={serviceEditing !== null}
+                        aria-label={`Remove ${AUTHORIZATION_SERVICE_LABELS[s.service]}`}
+                        onClick={() => setServices((list) => list.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                )
+              )}
+              {services.length === 0 && serviceEditing === null && <li className="px-3 py-3 text-muted-foreground">No services added yet.</li>}
+            </ul>
+          </fieldset>
+        )}
+
+        {careTeamEnabled && (
+          <fieldset className="space-y-3 rounded-lg border border-border p-4">
+            <legend className="px-1 text-sm font-medium">
+              Care team <Badge variant="muted">{team.length}</Badge>
+            </legend>
+            <p className="text-sm text-muted-foreground">
+              The other agencies on {form.first_name.trim() || "the client"}&apos;s team: the case manager and anyone else providing a service. Add as many as there are.
+            </p>
+            {teamEditing === null && (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => { setTeamFormKey((k) => k + 1); setTeamEditing("new"); }}>
+                  Add team member
+                </Button>
+              </div>
+            )}
+            {teamEditing === "new" && (
+              <ContactForm
+                key={`new-${teamFormKey}`}
+                nested
+                idPrefix="intake-team"
+                submitLabel="Add to team"
+                kinds={CARE_TEAM_CONTACT_KINDS}
+                initial={emptyContact(team.some((m) => m.kind === "case_manager") ? "external_provider" : "case_manager")}
+                busy={false}
+                onCancel={() => setTeamEditing(null)}
+                onSubmit={(member) => {
+                  setTeam((list) => [...list, member]);
+                  setTeamEditing(null);
+                }}
+              />
+            )}
+            <ul className="divide-y divide-border rounded-md border border-border text-sm">
+              {team.map((m, i) =>
+                teamEditing === i ? (
+                  <li key={i} className="p-2">
+                    <ContactForm
+                      nested
+                      idPrefix="intake-team"
+                      submitLabel="Save team member"
+                      kinds={CARE_TEAM_CONTACT_KINDS}
+                      initial={m}
+                      busy={false}
+                      onCancel={() => setTeamEditing(null)}
+                      onSubmit={(member) => {
+                        setTeam((list) => list.map((x, j) => (j === i ? member : x)));
+                        setTeamEditing(null);
+                      }}
+                    />
+                  </li>
+                ) : (
+                  <li key={i} className="flex flex-wrap items-start justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{m.name}</span>
+                        <Badge variant="muted">{CLIENT_CONTACT_KIND_LABELS[m.kind]}</Badge>
+                        {m.organization && <span className="text-muted-foreground">{m.organization}</span>}
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 text-muted-foreground">
+                        {m.serviceType && <span>{m.serviceType}</span>}
+                        {m.phoneWork && <span>Work {m.phoneWork}</span>}
+                        {m.phoneCell && <span>Cell {m.phoneCell}</span>}
+                        {m.email && <span>{m.email}</span>}
+                        {(m.address1 || m.city) && <span>{[m.address1, m.city, m.state, m.zip].filter(Boolean).join(", ")}</span>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <Button type="button" size="sm" variant="ghost" disabled={teamEditing !== null} onClick={() => setTeamEditing(i)}>Edit</Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={teamEditing !== null}
+                        aria-label={`Remove ${m.name}`}
+                        onClick={() => setTeam((list) => list.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                )
+              )}
+              {team.length === 0 && teamEditing === null && <li className="px-3 py-3 text-muted-foreground">No team members added yet.</li>}
+            </ul>
+          </fieldset>
+        )}
 
         <fieldset className="space-y-3 rounded-lg border border-border p-4">
           <legend className="px-1 text-sm font-medium">

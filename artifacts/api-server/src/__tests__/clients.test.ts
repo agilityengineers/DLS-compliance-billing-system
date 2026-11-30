@@ -136,6 +136,9 @@ describe.skipIf(!TEST_URL)("client records", () => {
         dateOfBirth: "1998-03-14",
         gender: "Female",
         guardianshipStatus: "Guardian",
+        guardianName: "Maria Reyes",
+        guardianPhone: "970-555-0102",
+        guardianEmail: "maria@example.test",
         admissionDate: "2026-01-15",
         address1: "123 Main St",
         city: "Greeley",
@@ -177,6 +180,124 @@ describe.skipIf(!TEST_URL)("client records", () => {
     const read = await api("GET", `/api/clients/${clientId}`, undefined, schedulerCookie);
     expect(read.status).toBe(200);
     expect(read.body.client.id).toBe(clientId);
+  });
+
+  it("holds intake to the same guardian and rep payee rule as an edit", async () => {
+    const person = { firstName: "Noel", lastName: "Intake" };
+    const noGuardianDetails = await api("POST", "/api/clients", { ...person, guardianshipStatus: "Court appointed", guardianName: "Pat Intake" }, adminCookie);
+    expect(noGuardianDetails.status).toBe(400);
+    expect(noGuardianDetails.body.error.message).toMatch(/phone number/);
+    expect(noGuardianDetails.body.error.message).toMatch(/email address/);
+
+    const noPayeeDetails = await api("POST", "/api/clients", { ...person, repPayeeStatus: "Rep payee" }, adminCookie);
+    expect(noPayeeDetails.status).toBe(400);
+    expect(noPayeeDetails.body.error.message).toMatch(/rep payee's name/);
+
+    // Nothing was created by the refused attempts.
+    const roster = await api("GET", "/api/clients", undefined, adminCookie);
+    expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Intake")).toBe(false);
+
+    // A "No" to both questions is an answer in its own right and needs nothing more.
+    const neither = await api("POST", "/api/clients", { ...person, guardianshipStatus: "Not applicable", repPayeeStatus: "Not applicable" }, adminCookie);
+    expect(neither.status).toBe(201);
+    expect(neither.body.client).toMatchObject({ guardianshipStatus: "Not applicable", repPayeeStatus: "Not applicable", guardianName: null, repPayeeName: null });
+
+    const both = await api(
+      "POST",
+      "/api/clients",
+      {
+        firstName: "Wren",
+        lastName: "Intake",
+        guardianshipStatus: "Guardian",
+        guardianName: "Pat Intake",
+        guardianRelationship: "Mother",
+        guardianPhone: "970-555-0190",
+        guardianEmail: "Pat@Example.test",
+        guardianAddress1: "9 Oak Ct",
+        guardianCity: "Greeley",
+        guardianState: "co",
+        guardianZip: "80631",
+        repPayeeStatus: "Rep payee",
+        repPayeeName: "Weld Payee Services",
+        repPayeePhone: "970-555-0191",
+        repPayeeEmail: "Office@Payee.example",
+        repPayeeAddress1: "200 9th St",
+        repPayeeCity: "Greeley",
+        repPayeeState: "co",
+        repPayeeZip: "80631",
+      },
+      schedulerCookie
+    );
+    expect(both.status).toBe(201);
+    expect(both.body.client).toMatchObject({
+      guardianshipStatus: "Guardian",
+      guardianName: "Pat Intake",
+      guardianEmail: "pat@example.test",
+      guardianState: "CO",
+      repPayeeStatus: "Rep payee",
+      repPayeeName: "Weld Payee Services",
+      repPayeeEmail: "office@payee.example",
+      repPayeeState: "CO",
+    });
+  });
+
+  it("saves the care team with the intake, in one write, when contacts are available", async () => {
+    const team = [
+      {
+        kind: "case_manager",
+        organization: "Envision",
+        name: "Jordan Lee",
+        serviceType: "Case management",
+        phoneCell: "970-555-0141",
+        email: "JLee@Envision.example",
+        address1: "1050 37th St",
+        city: "Evans",
+        state: "co",
+        zip: "80620",
+      },
+      { kind: "external_provider", organization: "North Range Behavioral Health", name: "Sam Ortiz", serviceType: "Mental health", phoneWork: "970-555-0160" },
+    ];
+    const created = await api("POST", "/api/clients", { firstName: "Tess", lastName: "Teamwork", contacts: team }, schedulerCookie);
+    expect(created.status).toBe(201);
+    expect(created.body.contacts).toHaveLength(2);
+    const teamClientId = created.body.client.id as string;
+
+    const listed = await api("GET", `/api/clients/${teamClientId}/contacts`, undefined, adminCookie);
+    expect(listed.body.contacts).toHaveLength(2);
+    const cm = listed.body.contacts.find((c: { kind: string }) => c.kind === "case_manager");
+    expect(cm).toMatchObject({
+      organization: "Envision",
+      name: "Jordan Lee",
+      serviceType: "Case management",
+      phoneCell: "970-555-0141",
+      email: "jlee@envision.example",
+      state: "CO",
+    });
+
+    // The agency and the type of service are editable like any other field.
+    const edited = await api("PATCH", `/api/clients/${teamClientId}/contacts/${cm.id}`, { organization: "Envision Inc.", serviceType: "" }, adminCookie);
+    expect(edited.status).toBe(200);
+    expect(edited.body.contact).toMatchObject({ organization: "Envision Inc.", serviceType: null, name: "Jordan Lee" });
+
+    const audit = await api("GET", "/api/org/audit?limit=200", undefined, adminCookie);
+    const added = audit.body.entries.filter((e: any) => e.action === "client.contact_added" && e.targetId === teamClientId);
+    expect(added).toHaveLength(2);
+    expect(added.every((e: any) => e.details.atIntake === true)).toBe(true);
+    expect(JSON.stringify(added)).not.toMatch(/Jordan|Envision/);
+
+    // One bad team member refuses the whole intake: no client is left behind without its team.
+    const bad = await api("POST", "/api/clients", { firstName: "Half", lastName: "Saved", contacts: [team[0], { kind: "external_provider", name: "" }] }, adminCookie);
+    expect(bad.status).toBe(400);
+    // Without the contacts capability the team cannot ride in on the intake either.
+    expect((await api("PUT", "/api/org/features/clients.contacts", { roles: { Scheduler: false } }, adminCookie)).status).toBe(200);
+    try {
+      const refused = await api("POST", "/api/clients", { firstName: "Half", lastName: "Saved", contacts: team }, schedulerCookie);
+      expect(refused.status).toBe(403);
+    } finally {
+      await api("PUT", "/api/org/features/clients.contacts", { roles: { Scheduler: true } }, adminCookie);
+    }
+    const roster = await api("GET", "/api/clients", undefined, adminCookie);
+    expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Saved")).toBe(false);
   });
 
   it("marks the first diagnosis principal when none is marked", async () => {
@@ -237,6 +358,9 @@ describe.skipIf(!TEST_URL)("client records", () => {
   });
 
   it("requires the guardian's name, phone and email when guardianship is set to a guardian", async () => {
+    // Start from a record that names no guardian, as one made before the details were asked for would be.
+    const blank = await api("PATCH", `/api/clients/${clientId}`, { guardianshipStatus: "Not applicable", guardianName: "", guardianPhone: "", guardianEmail: "" }, adminCookie);
+    expect(blank.status).toBe(200);
     const missing = await api("PATCH", `/api/clients/${clientId}`, { guardianshipStatus: "Court appointed", guardianName: "Maria Reyes" }, schedulerCookie);
     expect(missing.status).toBe(400);
     expect(missing.body.error.message).toContain("phone number, email address");
@@ -554,6 +678,113 @@ describe.skipIf(!TEST_URL)("client records", () => {
       expect(ok.status).toBe(200);
       expect(ok.body.authorization).toMatchObject({ permitOverBudget: true, status: "pending", authNumber: "PA-2026-44817" });
       expect((await api("DELETE", `/api/clients/${clientId}/authorizations/${trips.body.authorization.id}`, undefined, adminCookie)).status).toBe(200);
+    });
+  });
+
+  describe("services at intake and the scheduler's list", () => {
+    let serviceClientId: string;
+    let jobDevelopmentId: string;
+
+    it("saves the services the client starts with, with the record, and sets the weekly figures from them", async () => {
+      const created = await api(
+        "POST",
+        "/api/clients",
+        {
+          firstName: "Sol",
+          lastName: "Services",
+          servicePlanStart: "2026-01-01",
+          servicePlanEnd: "2026-12-31",
+          services: [
+            { service: "SCC", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 520, unitBasis: "hour", weeklyCapUnits: 10 },
+            { service: "NMT", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 104, unitBasis: "trip", weeklyCapUnits: 2 },
+            { service: "Job_Coaching", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 800, unitBasis: "unit", weeklyCapUnits: 16 },
+          ],
+        },
+        schedulerCookie
+      );
+      expect(created.status).toBe(201);
+      serviceClientId = created.body.client.id;
+      expect(created.body.services).toHaveLength(3);
+      // Ten hours of SCC, two trips, and sixteen 15-minute units (four hours) of job coaching a week.
+      expect(created.body.client).toMatchObject({
+        authorizedSccHoursPerWeek: 10,
+        authorizedNmtTripsPerWeek: 2,
+        authorizedJcHoursPerWeek: 4,
+        authorizedDhHoursPerWeek: 0,
+      });
+      const listed = await api("GET", `/api/clients/${serviceClientId}/authorizations`, undefined, adminCookie);
+      expect(listed.body.authorizations).toHaveLength(3);
+      expect(listed.body.authorizations.every((a: any) => a.scheduledAt === null && a.status === "active")).toBe(true);
+    });
+
+    it("refuses the whole intake when one service is wrong, and without the capability", async () => {
+      const backwards = await api(
+        "POST",
+        "/api/clients",
+        { firstName: "Half", lastName: "Planned", services: [{ service: "SCC", startDate: "2026-06-01", endDate: "2026-05-01", approvedUnits: 10 }] },
+        adminCookie
+      );
+      expect(backwards.status).toBe(400);
+      expect((await api("PUT", "/api/org/features/clients.authorizations", { roles: { Scheduler: false } }, adminCookie)).status).toBe(200);
+      try {
+        const refused = await api(
+          "POST",
+          "/api/clients",
+          { firstName: "Half", lastName: "Planned", services: [{ service: "SCC", startDate: "2026-01-01", endDate: "2026-12-31", approvedUnits: 10 }] },
+          schedulerCookie
+        );
+        expect(refused.status).toBe(403);
+        expect((await api("GET", "/api/clients/authorizations", undefined, schedulerCookie)).status).toBe(403);
+      } finally {
+        await api("PUT", "/api/org/features/clients.authorizations", { roles: { Scheduler: true } }, adminCookie);
+      }
+      const roster = await api("GET", "/api/clients", undefined, adminCookie);
+      expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Planned")).toBe(false);
+    });
+
+    it("adds job development in the middle of the plan year as a line of its own, without touching the weekly figures", async () => {
+      const added = await api(
+        "POST",
+        `/api/clients/${serviceClientId}/authorizations`,
+        { service: "Job_Development", startDate: "2026-08-03", endDate: "2026-12-31", approvedUnits: 40, unitBasis: "hour", weeklyCapUnits: 2 },
+        schedulerCookie
+      );
+      expect(added.status).toBe(201);
+      jobDevelopmentId = added.body.authorization.id;
+      expect(added.body.authorization).toMatchObject({ service: "Job_Development", startDate: "2026-08-03", scheduledAt: null });
+      const record = await api("GET", `/api/clients/${serviceClientId}`, undefined, adminCookie);
+      expect(record.body.client).toMatchObject({ authorizedSccHoursPerWeek: 10, authorizedJcHoursPerWeek: 4 });
+    });
+
+    it("lists every client's services with whose they are, inside one organization", async () => {
+      const all = await api("GET", "/api/clients/authorizations", undefined, schedulerCookie);
+      expect(all.status).toBe(200);
+      const mine = all.body.authorizations.filter((a: any) => a.clientId === serviceClientId);
+      expect(mine).toHaveLength(4);
+      expect(mine.find((a: any) => a.id === jobDevelopmentId)).toMatchObject({ clientName: "Sol Services", clientStatus: "Active", clientSampleKey: null });
+      const elsewhere = await api("GET", "/api/clients/authorizations", undefined, otherAdminCookie);
+      expect(elsewhere.status).toBe(200);
+      expect(elsewhere.body.authorizations).toHaveLength(0);
+    });
+
+    it("keeps a service on the list until someone marks it scheduled, and audits who did", async () => {
+      const marked = await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: true }, schedulerCookie);
+      expect(marked.status).toBe(200);
+      expect(marked.body.authorization.scheduledAt).toEqual(expect.any(String));
+      const all = await api("GET", "/api/clients/authorizations", undefined, adminCookie);
+      const waiting = all.body.authorizations.filter((a: any) => a.clientId === serviceClientId && a.scheduledAt === null);
+      expect(waiting.map((a: any) => a.service).sort()).toEqual(["Job_Coaching", "NMT", "SCC"]);
+
+      const undone = await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: false }, adminCookie);
+      expect(undone.body.authorization.scheduledAt).toBeNull();
+
+      expect((await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: true }, otherAdminCookie)).status).toBe(404);
+      expect((await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, {}, adminCookie)).status).toBe(400);
+
+      const audit = await api("GET", "/api/org/audit?limit=10", undefined, adminCookie);
+      const actions = audit.body.entries.map((e: any) => e.action);
+      expect(actions).toContain("client.service_scheduled");
+      expect(actions).toContain("client.service_unscheduled");
     });
   });
 

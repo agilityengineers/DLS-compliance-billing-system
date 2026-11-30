@@ -87,6 +87,9 @@ const Diagnosis = z.object({
   isPrimary: z.boolean().optional(),
 });
 
+/** The most contacts (or, later, services) one intake may carry. */
+const INTAKE_LIST_MAX = 25;
+
 /** Everything on the record that intake or a later edit may set. */
 const ClientFields = z.object({
   middleName: optionalText(120),
@@ -168,6 +171,19 @@ const ClientBody = ClientFields.extend({
    * same practice client twice returns the copy that already exists.
    */
   sampleKey: z.string().trim().min(1).max(64).optional(),
+  /**
+   * The people around the client that intake already knows — in practice the
+   * care team: the case manager and the other agencies serving the client.
+   * Written in the same transaction as the record, so an intake is never
+   * half-saved. Needs clients.contacts, like adding them afterwards does.
+   */
+  contacts: z.array(z.lazy(() => ContactBody)).max(INTAKE_LIST_MAX).optional(),
+  /**
+   * The services the client is starting with, each with its start date and
+   * hours or units. Saved as authorization records in the same transaction;
+   * needs clients.authorizations, like adding one afterwards does.
+   */
+  services: z.array(z.lazy(() => AuthorizationBody)).max(INTAKE_LIST_MAX).optional(),
 });
 
 const ClientPatch = ClientFields.extend({
@@ -180,6 +196,9 @@ const ContactBody = z.object({
   kind: z.enum(CLIENT_CONTACT_KINDS),
   name: z.string().trim().min(1).max(160),
   relationship: optionalText(80),
+  /** The agency a care-team member works for, and what it provides to the client. */
+  organization: optionalText(160),
+  serviceType: optionalText(120),
   phone: optionalText(40),
   phoneWork: optionalText(40),
   phoneCell: optionalText(40),
@@ -424,6 +443,8 @@ export function toContactJson(r: ClientContactRow) {
     kind: r.kind,
     name: r.name,
     relationship: r.relationship,
+    organization: r.organization,
+    serviceType: r.serviceType,
     phone: r.phone,
     phoneWork: r.phoneWork,
     phoneCell: r.phoneCell,
@@ -478,6 +499,7 @@ export function toAuthorizationJson(r: ClientAuthorizationRow) {
     permitOverBudget: r.permitOverBudget,
     excludeFromSubmission: r.excludeFromSubmission,
     notes: r.notes,
+    scheduledAt: r.scheduledAt ? r.scheduledAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -605,6 +627,9 @@ function repPayeeValues(
   };
 }
 
+/** Stands in for "the record before the edit" when there is none yet (intake). */
+const NO_CLIENT = {} as ClientRow;
+
 /**
  * When an edit sets the rep payee status to "Rep payee", the record must say
  * who the payee is and how to reach them — name, phone and email as they will
@@ -630,9 +655,10 @@ function requireRepPayeeDetails(
 /**
  * When an edit sets guardianship to "Guardian" or "Court appointed", the
  * record must say who the guardian is and how to reach them: name, phone and
- * email, as they will stand after the edit. Intake (create) and edits that do
- * not touch guardianship are left alone, so an older record without the
- * details can still be saved field by field until someone fills them in.
+ * email, as they will stand after the edit. Intake is held to the same rule
+ * when it names a guardian. Edits that do not touch guardianship are left
+ * alone, so an older record without the details can still be saved field by
+ * field until someone fills them in.
  */
 function requireGuardianDetails(
   body: z.infer<typeof ClientFields>,
@@ -650,6 +676,79 @@ function requireGuardianDetails(
   if (missing.length > 0) {
     throw badRequest(`A client with a guardian needs the guardian's ${missing.join(", ")}.`, { missing });
   }
+}
+
+/** The column values for a new contact, from the validated body. */
+function contactValues(body: z.infer<typeof ContactBody>) {
+  return {
+    kind: body.kind,
+    name: body.name,
+    relationship: blankToNull(body.relationship),
+    organization: blankToNull(body.organization),
+    serviceType: blankToNull(body.serviceType),
+    phone: blankToNull(body.phone),
+    phoneWork: blankToNull(body.phoneWork),
+    phoneCell: blankToNull(body.phoneCell),
+    email: blankToNull(body.email)?.toLowerCase() ?? null,
+    address1: blankToNull(body.address1),
+    city: blankToNull(body.city),
+    state: blankToNull(body.state)?.toUpperCase() ?? null,
+    zip: blankToNull(body.zip),
+    npi: blankToNull(body.npi),
+    isPrimary: body.isPrimary ?? false,
+    notes: blankToNull(body.notes),
+    startDate: blankToNull(body.startDate),
+  };
+}
+
+/** The column values for a new authorization (a service on the client's plan), from the validated body. */
+function authorizationValues(body: z.infer<typeof AuthorizationBody>) {
+  if (body.endDate < body.startDate) throw badRequest("The end date must not be before the start date.");
+  return {
+    authNumber: blankToNull(body.authNumber),
+    payerName: blankToNull(body.payerName),
+    service: body.service,
+    billingCode: blankToNull(body.billingCode)?.toUpperCase() ?? null,
+    startDate: body.startDate,
+    endDate: body.endDate,
+    approvedUnits: body.approvedUnits,
+    unitBasis: body.unitBasis ?? "unit",
+    weeklyCapUnits: body.weeklyCapUnits ?? null,
+    ratePerUnit: body.ratePerUnit ?? null,
+    status: body.status ?? "active",
+    permitOverBudget: body.permitOverBudget ?? false,
+    excludeFromSubmission: body.excludeFromSubmission ?? false,
+    notes: blankToNull(body.notes),
+  };
+}
+
+/**
+ * The weekly figures on the client row that the services named at intake
+ * imply: a service with a weekly cap sets its column, in hours (four
+ * 15-minute units to the hour) or, for transportation, in trips. Later
+ * services do not touch these columns — claim readiness reads the
+ * authorization that covers the date of service — but the roster and the
+ * field app still show them, so a new record should not start at zero.
+ */
+export function weeklyFiguresFrom(services: z.infer<typeof AuthorizationBody>[]) {
+  const column = {
+    SCC: "authorizedSccHoursPerWeek",
+    Job_Coaching: "authorizedJcHoursPerWeek",
+    Day_Habilitation: "authorizedDhHoursPerWeek",
+    Early_Intervention: "authorizedEiHoursPerWeek",
+  } as const;
+  const figures: Partial<Record<(typeof column)[keyof typeof column] | "authorizedNmtTripsPerWeek", number>> = {};
+  for (const s of services) {
+    if (s.status === "void" || s.weeklyCapUnits === null || s.weeklyCapUnits === undefined) continue;
+    const basis = s.unitBasis ?? "unit";
+    if (s.service === "NMT") {
+      if (basis === "trip") figures.authorizedNmtTripsPerWeek = Math.min(100, Math.round(s.weeklyCapUnits));
+    } else if (s.service in column && (basis === "hour" || basis === "unit")) {
+      const hours = basis === "hour" ? s.weeklyCapUnits : s.weeklyCapUnits / 4;
+      figures[column[s.service as keyof typeof column]] = Math.min(168, hours);
+    }
+  }
+  return figures;
 }
 
 /** Drop the keys a PATCH did not mention so the update touches only what was sent. */
@@ -759,6 +858,33 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     res.json({ clients: rows.map((row) => visibleClient(row, requireAuthContext(res))) });
   });
 
+  // Every client's services in one read: the scheduler's "to schedule" list
+  // and claim readiness both need them across the roster. Registered ahead of
+  // /clients/:id so "authorizations" is never taken for a client id.
+  router.get("/clients/authorizations", authorizationsOn, async (_req, res) => {
+    const orgId = requireOrgId(res);
+    const rows = await db
+      .select({
+        authorization: clientAuthorizationsTable,
+        firstName: clientsTable.firstName,
+        lastName: clientsTable.lastName,
+        clientStatus: clientsTable.status,
+        sampleKey: clientsTable.sampleKey,
+      })
+      .from(clientAuthorizationsTable)
+      .innerJoin(clientsTable, eq(clientsTable.id, clientAuthorizationsTable.clientId))
+      .where(eq(clientAuthorizationsTable.orgId, orgId))
+      .orderBy(asc(clientAuthorizationsTable.startDate), asc(clientsTable.lastName), asc(clientsTable.firstName));
+    res.json({
+      authorizations: rows.map((r) => ({
+        ...toAuthorizationJson(r.authorization),
+        clientName: `${r.firstName} ${r.lastName}`,
+        clientStatus: r.clientStatus,
+        clientSampleKey: r.sampleKey,
+      })),
+    });
+  });
+
   router.get("/clients/:id", async (req, res) => {
     const orgId = requireOrgId(res);
     const row = await loadClient(db, orgId, String(req.params.id));
@@ -771,6 +897,15 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const body = ClientBody.parse(req.body);
     requireHealthForWrite(body, auth);
     if (body.sampleKey && body.sourceLeadId) throw badRequest("A practice record cannot come from an inquiry.");
+    const intakeContacts = body.contacts ?? [];
+    if (intakeContacts.length > 0 && !auth.effectiveKeys.has("clients.contacts")) {
+      throw forbidden("Adding the care team at intake requires clients.contacts access.");
+    }
+    const intakeServices = body.services ?? [];
+    if (intakeServices.length > 0 && !auth.effectiveKeys.has("clients.authorizations")) {
+      throw forbidden("Adding services at intake requires clients.authorizations access.");
+    }
+    const serviceRows = intakeServices.map(authorizationValues);
 
     // A practice client is copied at most once per organization: asking again
     // (a second tab, a double click) hands back the copy that already exists.
@@ -790,6 +925,8 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
 
     interface Conversion {
       client: ClientRow;
+      contacts: ClientContactRow[];
+      services: ClientAuthorizationRow[];
       lead: LeadRow | null;
       fromStage: LeadStageRow | undefined;
       wonStage: LeadStageRow | undefined;
@@ -815,6 +952,11 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
         }
 
         const values = fieldValues(body, "create");
+        // An intake that says there is a guardian or a rep payee must also
+        // say who and how to reach them — the rule an edit is held to, so a
+        // record never starts life in a state its own form would refuse.
+        requireGuardianDetails(body, NO_CLIENT, values);
+        requireRepPayeeDetails(body, NO_CLIENT, values);
         const [created] = await tx
           .insert(clientsTable)
           .values({
@@ -822,6 +964,12 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
             firstName: body.firstName,
             lastName: body.lastName,
             ...values,
+            // A weekly figure typed on the form wins; otherwise the services say it.
+            ...definedOnly(
+              Object.fromEntries(
+                Object.entries(weeklyFiguresFrom(intakeServices)).filter(([key]) => body[key as keyof typeof body] === undefined)
+              )
+            ),
             activeDiagnoses: values.activeDiagnoses ?? [],
             createdByUserId: auth.realUser.id,
             sourceLeadId: lead?.id ?? null,
@@ -846,7 +994,21 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
             actorUserId: auth.realUser.id,
           });
         }
-        return { client: created!, lead, fromStage, wonStage };
+        const contacts =
+          intakeContacts.length > 0
+            ? await tx
+                .insert(clientContactsTable)
+                .values(intakeContacts.map((c) => ({ orgId, clientId: created!.id, ...contactValues(c) })))
+                .returning()
+            : [];
+        const services =
+          serviceRows.length > 0
+            ? await tx
+                .insert(clientAuthorizationsTable)
+                .values(serviceRows.map((r) => ({ orgId, clientId: created!.id, ...r })))
+                .returning()
+            : [];
+        return { client: created!, contacts, services, lead, fromStage, wonStage };
       });
     } catch (e) {
       const violated = uniqueViolationOf(e);
@@ -861,7 +1023,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       if (violated !== null) throw conflict("MEDICAID_ID_TAKEN", "A client with that Medicaid ID already exists.");
       throw e;
     }
-    const { client, lead, fromStage, wonStage } = outcome;
+    const { client, contacts, services, lead, fromStage, wonStage } = outcome;
 
     const actor = actorFor(req, auth, orgId);
     await recordAudit(db, {
@@ -871,6 +1033,24 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       targetId: client.id,
       details: { sourceLeadId: lead?.id ?? null, ...(client.sampleKey ? { practiceRecord: true } : {}) },
     });
+    for (const contact of contacts) {
+      await recordAudit(db, {
+        ...actor,
+        action: "client.contact_added",
+        targetType: "client",
+        targetId: client.id,
+        details: { contactId: contact.id, kind: contact.kind, atIntake: true },
+      });
+    }
+    for (const service of services) {
+      await recordAudit(db, {
+        ...actor,
+        action: "client.authorization_added",
+        targetType: "client",
+        targetId: client.id,
+        details: { authorizationId: service.id, service: service.service, atIntake: true },
+      });
+    }
     if (lead && wonStage) {
       await recordAudit(db, {
         ...actor,
@@ -880,7 +1060,12 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
         details: { clientId: client.id, from: fromStage?.key ?? null, to: wonStage.key },
       });
     }
-    res.status(201).json({ client: visibleClient(client, auth), convertedLeadId: lead?.id ?? null });
+    res.status(201).json({
+      client: visibleClient(client, auth),
+      convertedLeadId: lead?.id ?? null,
+      contacts: contacts.map(toContactJson),
+      services: services.map(toAuthorizationJson),
+    });
   });
 
   router.patch("/clients/:id", async (req, res) => {
@@ -941,25 +1126,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const body = ContactBody.parse(req.body);
     const [row] = await db
       .insert(clientContactsTable)
-      .values({
-        orgId,
-        clientId: client.id,
-        kind: body.kind,
-        name: body.name,
-        relationship: blankToNull(body.relationship),
-        phone: blankToNull(body.phone),
-        phoneWork: blankToNull(body.phoneWork),
-        phoneCell: blankToNull(body.phoneCell),
-        email: blankToNull(body.email)?.toLowerCase() ?? null,
-        address1: blankToNull(body.address1),
-        city: blankToNull(body.city),
-        state: blankToNull(body.state)?.toUpperCase() ?? null,
-        zip: blankToNull(body.zip),
-        npi: blankToNull(body.npi),
-        isPrimary: body.isPrimary ?? false,
-        notes: blankToNull(body.notes),
-        startDate: blankToNull(body.startDate),
-      })
+      .values({ orgId, clientId: client.id, ...contactValues(body) })
       .returning();
     await recordAudit(db, { ...actorFor(req, auth, orgId), action: "client.contact_added", targetType: "client", targetId: client.id, details: { contactId: row!.id, kind: body.kind } });
     res.status(201).json({ contact: toContactJson(row!) });
@@ -974,6 +1141,8 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       kind: body.kind,
       name: body.name,
       relationship: patchText(body.relationship),
+      organization: patchText(body.organization),
+      serviceType: patchText(body.serviceType),
       phone: patchText(body.phone),
       phoneWork: patchText(body.phoneWork),
       phoneCell: patchText(body.phoneCell),
@@ -1115,30 +1284,36 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const orgId = requireOrgId(res);
     const client = await loadClient(db, orgId, String(req.params.id));
     const body = AuthorizationBody.parse(req.body);
-    if (body.endDate < body.startDate) throw badRequest("The end date must not be before the start date.");
     const [row] = await db
       .insert(clientAuthorizationsTable)
-      .values({
-        orgId,
-        clientId: client.id,
-        authNumber: blankToNull(body.authNumber),
-        payerName: blankToNull(body.payerName),
-        service: body.service,
-        billingCode: blankToNull(body.billingCode)?.toUpperCase() ?? null,
-        startDate: body.startDate,
-        endDate: body.endDate,
-        approvedUnits: body.approvedUnits,
-        unitBasis: body.unitBasis ?? "unit",
-        weeklyCapUnits: body.weeklyCapUnits ?? null,
-        ratePerUnit: body.ratePerUnit ?? null,
-        status: body.status ?? "active",
-        permitOverBudget: body.permitOverBudget ?? false,
-        excludeFromSubmission: body.excludeFromSubmission ?? false,
-        notes: blankToNull(body.notes),
-      })
+      .values({ orgId, clientId: client.id, ...authorizationValues(body) })
       .returning();
     await recordAudit(db, { ...actorFor(req, auth, orgId), action: "client.authorization_added", targetType: "client", targetId: client.id, details: { authorizationId: row!.id, service: body.service } });
     res.status(201).json({ authorization: toAuthorizationJson(row!) });
+  });
+
+  // The scheduler's acknowledgement that a service is on the schedule (or,
+  // with scheduled: false, that it is not after all). Until then the service
+  // stays on the "to schedule" list.
+  router.put("/clients/:id/authorizations/:authorizationId/scheduled", authorizationsOn, async (req, res) => {
+    const auth = requireAuthContext(res);
+    const orgId = requireOrgId(res);
+    const client = await loadClient(db, orgId, String(req.params.id));
+    const { scheduled } = z.object({ scheduled: z.boolean() }).parse(req.body);
+    const [row] = await db
+      .update(clientAuthorizationsTable)
+      .set({ scheduledAt: scheduled ? new Date() : null, scheduledByUserId: scheduled ? auth.realUser.id : null, updatedAt: new Date() })
+      .where(and(eq(clientAuthorizationsTable.clientId, client.id), eq(clientAuthorizationsTable.id, String(req.params.authorizationId))))
+      .returning();
+    if (!row) throw notFound("Authorization not found.");
+    await recordAudit(db, {
+      ...actorFor(req, auth, orgId),
+      action: scheduled ? "client.service_scheduled" : "client.service_unscheduled",
+      targetType: "client",
+      targetId: client.id,
+      details: { authorizationId: row.id, service: row.service },
+    });
+    res.json({ authorization: toAuthorizationJson(row) });
   });
 
   router.patch("/clients/:id/authorizations/:authorizationId", authorizationsOn, async (req, res) => {

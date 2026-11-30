@@ -56,6 +56,15 @@ export const usersTable = pgTable(
     orgId: uuid("org_id").references(() => organizationsTable.id, { onDelete: "restrict" }),
     /** Stored lower-cased and trimmed; unique across the platform. */
     email: text("email").notNull().unique(),
+    /**
+     * What the person types to sign in, when the agency does not want the
+     * email address used for that. Lower-case, unique across the platform,
+     * never contains "@". An account that has one signs in with it and only
+     * with it; an account without one (older accounts, the provider's) still
+     * signs in with its email. The email stays either way: it is where the
+     * invitation and the reminders go.
+     */
+    username: text("username").unique(),
     fullName: text("full_name").notNull(),
     /** Super_Admin | Admin | Scheduler | Field_Staff */
     role: text("role").notNull(),

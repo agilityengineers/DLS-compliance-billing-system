@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireFeature } from "@/lib/auth/session";
 import { createClientRecord as repoCreateClient } from "@/lib/data/repo-core";
+import type { ClientIntakeExtras } from "@/lib/api/admin";
 
 const ClientSchema = z.object({
   first_name: z.string().min(1),
@@ -36,7 +37,13 @@ const ClientSchema = z.object({
   ccb_zip: z.string().max(10).optional(),
   active_diagnoses: z.array(z.object({ code: z.string(), description: z.string() })),
   /** The inquiry this client comes from (Leads → Convert to client). */
-  source_lead_id: z.string().uuid().optional()
+  source_lead_id: z.string().uuid().optional(),
+  /**
+   * The guardian, the rep payee and the care team, in the API's own field
+   * names. Passed through as they are: the API validates them and decides
+   * whether the caller may add contacts.
+   */
+  extras: z.record(z.string(), z.unknown()).optional()
 });
 
 export async function createClientRecord(input: unknown): Promise<{ ok: boolean; error?: string; id?: string }> {
@@ -81,7 +88,7 @@ export async function createClientRecord(input: unknown): Promise<{ ok: boolean;
       residence_gps: null
     },
     ctx.auditCtx,
-    { sourceLeadId: d.source_lead_id }
+    { sourceLeadId: d.source_lead_id, extras: d.extras as ClientIntakeExtras | undefined }
   );
   if (res.ok) {
     revalidatePath("/admin/clients");

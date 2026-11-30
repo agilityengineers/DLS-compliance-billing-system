@@ -13,6 +13,7 @@ function user(over: Partial<PublicUser> & { id: string }): PublicUser {
   return {
     orgId: "org-1",
     email: `${over.id}@example.com`,
+    username: null,
     fullName: over.id,
     role: "Scheduler",
     status: "Active",

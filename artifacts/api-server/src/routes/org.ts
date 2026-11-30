@@ -22,6 +22,8 @@ const FeaturePatch = z.object({
 
 const UserBody = z.object({
   email: z.email(),
+  /** What the person signs in with instead of the email; optional here, asked for when adding staff. */
+  username: z.string().trim().min(1).max(64).optional(),
   fullName: z.string().trim().min(1).max(120),
   role: z.enum(["Admin", "Scheduler", "Field_Staff"]),
   password: z.string().min(1).max(200).optional(),
@@ -31,6 +33,7 @@ const UserPatch = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
   role: z.enum(["Admin", "Scheduler", "Field_Staff"]).optional(),
   status: z.enum(["Active", "Suspended"]).optional(),
+  username: z.string().trim().min(1).max(64).optional(),
 });
 
 const ResetBody = z.object({ password: z.string().min(1).max(200).optional() });
@@ -56,7 +59,7 @@ export function orgRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }): 
     }
     const users = await listOrgUsers(db, orgId);
     res.json({
-      users: users.map((u) => ({ id: u.id, fullName: u.fullName, email: u.email, role: u.role, status: u.status, lastLoginAt: u.lastLoginAt })),
+      users: users.map((u) => ({ id: u.id, fullName: u.fullName, email: u.email, username: u.username, role: u.role, status: u.status, lastLoginAt: u.lastLoginAt })),
     });
   });
 
@@ -107,6 +110,7 @@ export function orgRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }): 
     const result = await createUserAccount(db, actorOf(req, auth), {
       orgId: orgIdOf(res),
       email: body.email,
+      username: body.username,
       fullName: body.fullName,
       role: body.role,
       password: body.password,

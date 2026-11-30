@@ -4,10 +4,23 @@ import { checkAccess } from "@/lib/rbac/access";
 import { listClients } from "@/lib/data/repo-core";
 import { ClientRoster } from "@/components/admin/client-roster";
 import { agencyTodayIso } from "@workspace/time";
+import { isApiAuth } from "@/lib/auth/mode";
+import { profilesApi, type ProfileSummaryRow } from "@/lib/api/admin";
 
 export default async function ClientsPage() {
-  const { denied } = await checkAccess({ feature: "clients.core" });
+  const { ctx, denied } = await checkAccess({ feature: "clients.core" });
   if (denied) return denied;
+  // Where each client's person-centered profile stands, for the roster's
+  // "missing profile" flag. Without the capability the roster simply has no
+  // such column; if the read fails the roster still loads.
+  let profiles: ProfileSummaryRow[] | null = null;
+  if (isApiAuth() && ctx.features.has("clients.profile")) {
+    try {
+      profiles = (await profilesApi.summary()).profiles;
+    } catch {
+      profiles = null;
+    }
+  }
   const clients = await listClients(undefined, { limit: null });
   const today = agencyTodayIso();
 
@@ -23,7 +36,7 @@ export default async function ClientsPage() {
         </Link>
       </div>
 
-      <ClientRoster clients={clients} today={today} />
+      <ClientRoster clients={clients} today={today} profiles={profiles} />
     </div>
   );
 }

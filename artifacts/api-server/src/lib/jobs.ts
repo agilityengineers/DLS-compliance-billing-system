@@ -69,7 +69,7 @@ export function daysUntil(dateIso: string, now: Date): number {
 
 const credentialExpiryReminders: JobDefinition = {
   name: "credential.expiry_reminders",
-  description: "Email staff whose licence or required training is about to lapse (30, 14, 3 and 0 days).",
+  description: "Email staff whose license, insurance card or training on file is about to lapse (30, 14, 3 and 0 days).",
   everyMs: 12 * HOUR,
   async run({ db, mailer, now }) {
     const rows = await db
@@ -77,7 +77,6 @@ const credentialExpiryReminders: JobDefinition = {
         credentialId: staffCredentialsTable.id,
         expiresOn: staffCredentialsTable.expiresOn,
         requirementLabel: requirementsTable.label,
-        required: requirementsTable.required,
         userId: usersTable.id,
         email: usersTable.email,
         fullName: usersTable.fullName,
@@ -92,7 +91,10 @@ const credentialExpiryReminders: JobDefinition = {
 
     let sent = 0;
     for (const row of rows) {
-      if (!row.expiresOn || !row.required || row.status !== "Active") continue;
+      // Anything on file with an expiry date is something the agency chose to
+      // track, required or not: a driver's license and an auto insurance card
+      // are optional in the registry and are exactly what gets forgotten.
+      if (!row.expiresOn || row.status !== "Active") continue;
       const remaining = daysUntil(row.expiresOn, now);
       if (!CREDENTIAL_REMINDER_DAYS.includes(remaining)) continue;
       const result = await mailer.send(

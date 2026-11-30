@@ -8,6 +8,7 @@ import { isApiAuth } from "@/lib/auth/mode";
 import { apiFetch, errorMessage } from "@/lib/api/client";
 import { listAccountDirectory } from "@/lib/auth/directory";
 import { invalidateClients, listClientRecords } from "@/lib/data/clients-api";
+import type { ClientIntakeExtras } from "@/lib/api/admin";
 import { agencyAddDays, agencyDayRangeUtc, agencyToUtcIso, utcIsoToAgencyDate } from "@workspace/time";
 import { getDemoStore, type AuditContext } from "@/lib/data/demo/store";
 import { createDataClient, createServiceClient } from "@/lib/supabase/server";
@@ -225,7 +226,11 @@ export async function getClient(id: string): Promise<Client | null> {
 export async function createClientRecord(
   input: Omit<Client, "id" | "calculated_age">,
   ctx: AuditContext,
-  opts: { sourceLeadId?: string } = {}
+  opts: {
+    sourceLeadId?: string;
+    /** Guardian, rep payee and care team from intake; stored only by the API. */
+    extras?: ClientIntakeExtras;
+  } = {}
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   // With real sign-in the record goes to the API's `clients` table, where it
   // survives a reload. Passing the inquiry it came from converts that inquiry
@@ -269,6 +274,7 @@ export async function createClientRecord(
           residenceLat: input.residence_gps?.lat ?? null,
           residenceLng: input.residence_gps?.lng ?? null,
           sourceLeadId: opts.sourceLeadId,
+          ...opts.extras,
         },
       });
       invalidateClients();

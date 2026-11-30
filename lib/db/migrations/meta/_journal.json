@@ -120,6 +120,34 @@
       "when": 1795451682963,
       "tag": "0016_client_care_team",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796052481811,
+      "tag": "0017_client_team_agency",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796052821196,
+      "tag": "0018_client_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796053354833,
+      "tag": "0019_staff_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796054341184,
+      "tag": "0020_client_profiles",
+      "breakpoints": true
     }
   ]
 }
