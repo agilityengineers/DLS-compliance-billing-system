@@ -34,7 +34,8 @@ describe("managed-production readiness", () => {
     const result = await migrationStatus(db, folder);
     expect(result.method).toBe("journal");
     expect(result.applied).toBe(0);
-    expect(result.pending.length).toBe(17);
+    const journal = JSON.parse(readFileSync(path.join(folder, "meta/_journal.json"), "utf8"));
+    expect(result.pending.length).toBe(journal.entries.length);
     vi.unstubAllEnvs();
   });
   it.each([
