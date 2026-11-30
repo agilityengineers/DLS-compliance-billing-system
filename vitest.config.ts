@@ -37,6 +37,9 @@ export default defineConfig({
     fileParallelism: false,
     // The web app builds demo-mode only (see artifacts/dls-cms/vite.config.ts),
     // so its repo layer resolves to the in-memory store rather than the API.
+    // The requirements registry is the exception: it follows sign-in, which
+    // defaults to real accounts, so a suite that reads it either stands in
+    // for the API or stubs NEXT_PUBLIC_AUTH_MODE to "demo".
     env: { NEXT_PUBLIC_DEMO_MODE: "true" },
   },
   resolve: {

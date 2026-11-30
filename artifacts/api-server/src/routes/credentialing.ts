@@ -4,6 +4,7 @@
 //   · reading it needs a signed-in member of the organization
 //   · changing it is Admin-only — these are the switches that stop claims
 //   · every write is validated against the generated contract first
+//   · every write is audited, against the real person who made it
 //   · the two policy switches are kept coherent (an item nobody is required
 //     to hold cannot gate anything)
 //
@@ -13,7 +14,8 @@ import { Router, type IRouter } from "express";
 import { eq, asc } from "drizzle-orm";
 import type { Db } from "@workspace/db";
 import { requirementsTable, staffCredentialsTable, type RequirementRow } from "@workspace/db";
-import { requireAuth, requireRole } from "../middlewares/auth";
+import { recordAudit } from "../lib/audit";
+import { requireAuth, requireAuthContext, requireRole } from "../middlewares/auth";
 import {
   ListRequirementsResponse, UpdateRequirementBody, UpdateRequirementParams,
   ListStaffCredentialsQueryParams, ListStaffCredentialsResponse
@@ -104,6 +106,27 @@ export function credentialingRouter(db: Db): IRouter {
       })
       .where(eq(requirementsTable.id, params.data.requirementId))
       .returning();
+
+    // These switches decide what stops a claim, and the sign-off is a claim
+    // about the law: both go on the audit trail with what they were before.
+    const auth = requireAuthContext(res);
+    const policyOf = (row: RequirementRow) => ({
+      required: row.required,
+      gating: row.gating,
+      verificationStatus: row.verificationStatus,
+      verifiedOn: row.verifiedOn,
+      verifiedBy: row.verifiedBy
+    });
+    await recordAudit(db, {
+      orgId: auth.effectiveUser.orgId,
+      actorUserId: auth.realUser.id,
+      impersonatingUserId: auth.impersonating ? auth.effectiveUser.id : null,
+      action: "requirements.updated",
+      targetType: "requirement",
+      targetId: updated.id,
+      details: { before: policyOf(current), after: policyOf(updated) },
+      ip: req.ip ?? null
+    });
 
     res.json(toRequirement(updated));
   });

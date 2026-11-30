@@ -1,17 +1,26 @@
 // lib/data/repo-credentialing.ts — the requirements registry and staff
 // credential evidence.
 //
-// Same contract as the other repos: branch on demo mode, never let the UI
-// touch a data client directly.
+// Same contract as the other repos: never let the UI touch a data client
+// directly.
 //
-// PERSISTENCE. Demo mode keeps the registry in the in-memory store, which
-// resets on restart. Real mode talks to the API server
-// (artifacts/api-server/src/routes/credentialing.ts), which persists to the
-// `requirements` and `staff_credentials` tables from
-// lib/db/migrations/0001_credentialing.sql. There is no silent fallback to the
-// shipped defaults any more: if the registry cannot be read, the caller is
-// told, because quietly serving default policy to an agency that has edited
-// theirs would mean billing decisions made against rules they never set.
+// WHERE THE REGISTRY LIVES. There is one registry per deployment, and which
+// one this file reads follows how people sign in, not the demo-data switch:
+//
+//   real sign-in  — the API server (artifacts/api-server/src/routes/
+//                   credentialing.ts), which persists to the `requirements`
+//                   table. An Admin's toggle survives a reload, is what every
+//                   other signed-in Admin sees, and is the copy the reminder
+//                   job reads. This holds even while client, visit and billing
+//                   records are still the synthetic dataset: the practice
+//                   staff are evaluated against the agency's real rules.
+//   demo sign-in  — the in-memory store, which resets on restart. Kept for
+//                   design reviews that run without the API server.
+//
+// There is no silent fallback to the shipped defaults, and none to the demo
+// store's copy of them: if the registry cannot be read, the caller is told,
+// because quietly serving default policy to an agency that has edited theirs
+// would mean billing decisions made against rules they never set.
 import "server-only";
 
 import { isDemoMode } from "@/lib/demo/mode";
@@ -19,6 +28,7 @@ import { isApiAuth } from "@/lib/auth/mode";
 import { apiFetch } from "@/lib/api/client";
 import { getDemoStore, type AuditContext } from "@/lib/data/demo/store";
 import {
+  ApiError,
   listRequirements as apiListRequirements,
   listStaffCredentials as apiListStaffCredentials,
   updateRequirement as apiUpdateRequirement,
@@ -49,10 +59,59 @@ async function listAccountCredentials(): Promise<StaffCredentialRecord[]> {
   }
 }
 
-/** Registry rows, in display order. */
+/**
+ * True only for the password-free design-review build: demo data AND demo
+ * sign-in. Every other combination has an API server behind it, and the
+ * registry there is the persisted one.
+ */
+function usesDemoRegistry(): boolean {
+  return isDemoMode() && !isApiAuth();
+}
+
+/**
+ * What the API said went wrong, in its own words where it gave any. The
+ * registry routes answer `{ error: "…" }`; the session and role gates in
+ * front of them answer `{ error: { message: "…" } }`.
+ */
+function apiFailureReason(e: unknown): string | null {
+  if (!(e instanceof ApiError)) return null;
+  const error = (e.data as { error?: unknown } | null)?.error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  if (typeof message === "string" && message.trim()) return message.trim();
+  return `The server answered ${e.status}.`;
+}
+
+/**
+ * The registry could not be read. Thrown rather than answered with defaults:
+ * every screen that evaluates staff against the registry stops and says so.
+ */
+export class RegistryUnavailableError extends Error {
+  constructor(cause: unknown, reason = apiFailureReason(cause) ?? "The server could not be reached.") {
+    super(
+      `The credentialing requirements could not be loaded. ${reason} ` +
+        "Nothing that depends on them is shown, because guessing at the rules could clear or block a claim wrongly. Reload to try again.",
+      { cause }
+    );
+    this.name = "RegistryUnavailableError";
+  }
+}
+
+/** Registry rows, in display order. Throws RegistryUnavailableError when they cannot be read. */
 export async function listRequirements(): Promise<Requirement[]> {
-  if (isDemoMode()) return [...getDemoStore().data.requirements];
-  return (await apiListRequirements()).map(fromApi);
+  if (usesDemoRegistry()) return [...getDemoStore().data.requirements];
+  let rows: ApiRequirement[];
+  try {
+    rows = await apiListRequirements();
+  } catch (e) {
+    throw new RegistryUnavailableError(e);
+  }
+  // Anything but a list is not a registry (a proxy's error page, say), and
+  // must not be mistaken for an empty one: no rows would mean nothing gates.
+  if (!Array.isArray(rows)) {
+    throw new RegistryUnavailableError(rows, "The server's answer was not a list of requirements.");
+  }
+  return rows.map(fromApi);
 }
 
 /** Credential evidence. Pass a staff id to narrow; omit for the whole roster. */
@@ -98,7 +157,7 @@ export async function updateRequirement(
     return { ok: false, error: "Confirming a requirement needs both who verified it and the date." };
   }
 
-  if (isDemoMode()) {
+  if (usesDemoRegistry()) {
     const store = getDemoStore();
     const row = store.data.requirements.find((r) => r.id === requirementId);
     if (!row) return { ok: false, error: "Requirement not found." };
@@ -120,10 +179,15 @@ export async function updateRequirement(
     return { ok: true };
   }
 
+  // The API attributes and audits the change from the session cookie, so the
+  // demo store's audit context has nothing to add here.
   try {
     await apiUpdateRequirement(requirementId, patch);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not update the requirement." };
+    return {
+      ok: false,
+      error: apiFailureReason(e) ?? "Could not reach the server, so the requirement was not changed. Try again."
+    };
   }
 }
