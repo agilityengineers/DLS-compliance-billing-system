@@ -11,6 +11,7 @@ import { jobsRouter } from "./jobs";
 import { leadsRouter } from "./leads";
 import { orgRouter } from "./org";
 import { platformRouter } from "./platform";
+import { profilesRouter } from "./profiles";
 import { publicRouter } from "./public";
 import { staffRouter } from "./staff";
 import { websiteRouter } from "./website";
@@ -32,6 +33,7 @@ export function apiRouter(db: Db, config: AppConfig, deps: RouterDeps): IRouter 
   router.use(orgRouter(db, config, deps));
   router.use(leadsRouter(db, config, deps));
   router.use(clientsRouter(db, config, deps));
+  router.use(profilesRouter(db, config, deps));
   router.use(billingRouter(db, config, deps));
   router.use(credentialingRouter(db));
   router.use(staffRouter(db, config, deps));

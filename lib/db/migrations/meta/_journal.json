@@ -141,6 +141,13 @@
       "when": 1796053354833,
       "tag": "0019_staff_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796054341184,
+      "tag": "0020_client_profiles",
+      "breakpoints": true
     }
   ]
 }

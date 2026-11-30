@@ -1436,3 +1436,165 @@ export const staffApi = {
   /** The organization's credential evidence, for the screens that evaluate it. */
   credentials: () => apiFetch<{ credentials: StaffCredentialEvidence[] }>("/staff/credentials"),
 };
+
+// ── person-centered profiles ────────────────────────────────────────────────
+// Mirrors artifacts/api-server/src/routes/profiles.ts.
+export const PROFILE_SECTION_KEYS = ["admire", "importantTo", "hopesDreams", "supportMe", "communicate"] as const;
+export type ProfileSectionKey = (typeof PROFILE_SECTION_KEYS)[number];
+/** The headings, in the client's own voice. */
+export const PROFILE_SECTION_TITLES: Record<ProfileSectionKey, string> = {
+  admire: "What others like or admire about me",
+  importantTo: "What is important to me",
+  hopesDreams: "My hopes and dreams",
+  supportMe: "What others need to do to support me",
+  communicate: "How best to communicate with me",
+};
+export const PROFILE_SERVICE_FIELDS = ["currentSkills", "developingSkills", "abilities", "goals"] as const;
+export type ProfileServiceField = (typeof PROFILE_SERVICE_FIELDS)[number];
+export const PROFILE_SERVICE_FIELD_TITLES: Record<ProfileServiceField, string> = {
+  currentSkills: "My current skills",
+  developingSkills: "Skills I am developing",
+  abilities: "My abilities",
+  goals: "My goals",
+};
+
+export interface ProfileServiceSection {
+  service: string;
+  currentSkills: string[];
+  developingSkills: string[];
+  abilities: string[];
+  goals: string[];
+}
+
+export interface ProfileContent {
+  sections: Record<ProfileSectionKey, string[]>;
+  services: ProfileServiceSection[];
+  includePhoto: boolean;
+  includeTeam: boolean;
+}
+
+export interface ProfileTeamMember {
+  role: string;
+  name: string;
+  organization: string | null;
+  serviceType: string | null;
+  phone: string | null;
+  email: string | null;
+}
+
+export type ProfileStatus = "draft" | "sent" | "changes_requested" | "approved";
+export type ProfileReviewerRole = "client" | "guardian";
+export type ProfileApprovalMethod = "link" | "in_person" | "paper";
+
+export interface ProfileVersion {
+  id: string;
+  clientId: string;
+  versionNumber: number;
+  status: ProfileStatus;
+  content: ProfileContent;
+  /** The client's name and team as they stood when the version was sent or approved. */
+  snapshot: { clientName: string; team: ProfileTeamMember[] } | null;
+  sentAt: string | null;
+  sentToName: string | null;
+  sentToRole: ProfileReviewerRole | null;
+  respondedAt: string | null;
+  changeRequest: string | null;
+  approvalMethod: ProfileApprovalMethod | null;
+  approvedByName: string | null;
+  approvedByRole: ProfileReviewerRole | null;
+  clientAcknowledged: boolean | null;
+  signedFileId: string | null;
+  /** A year after approval. */
+  reviewDueOn: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClientProfileResponse {
+  versions: ProfileVersion[];
+  /** The care team as it stands now. */
+  team: ProfileTeamMember[];
+  /** The services on the client's plan, to start the per-service sections from. */
+  services: AuthorizationService[];
+  /** Who reviews: the guardian when there is one, otherwise the client. */
+  reviewer: { role: ProfileReviewerRole; name: string | null; email: string | null };
+  hasDateOfBirth: boolean;
+  reviewLinkDays: number;
+}
+
+export interface ProfileVersionBrief {
+  id: string;
+  versionNumber: number;
+  status: ProfileStatus;
+  sentAt: string | null;
+  sentToName: string | null;
+  respondedAt: string | null;
+  reviewDueOn: string | null;
+}
+
+export interface ProfileSummaryRow {
+  clientId: string;
+  latest: ProfileVersionBrief;
+  approved: ProfileVersionBrief | null;
+}
+
+/** What the reviewer's page gets once the date-of-birth check has passed. */
+export interface ProfileReviewOpened {
+  needsCheck: false;
+  agencyName: string;
+  recipientName: string;
+  recipientRole: ProfileReviewerRole;
+  clientName: string;
+  clientFirstName: string;
+  versionNumber: number;
+  content: ProfileContent;
+  team: ProfileTeamMember[];
+  /** The face-sheet photo as a data URL, when the profile shows it. */
+  photo: string | null;
+}
+
+export const profilesApi = {
+  summary: () => apiFetch<{ profiles: ProfileSummaryRow[] }>("/client-profiles/summary"),
+  get: (clientId: string) => apiFetch<ClientProfileResponse>(`/clients/${clientId}/profile`),
+  /** Start a draft; a revision starts from what the last version said. */
+  start: (clientId: string) => apiFetch<{ version: ProfileVersion }>(`/clients/${clientId}/profile/versions`, { method: "POST", json: {} }),
+  save: (clientId: string, versionId: string, content: ProfileContent) =>
+    apiFetch<{ version: ProfileVersion }>(`/clients/${clientId}/profile/versions/${versionId}`, { method: "PATCH", json: { content } }),
+  discard: (clientId: string, versionId: string) => apiFetch<{ ok: true }>(`/clients/${clientId}/profile/versions/${versionId}`, { method: "DELETE" }),
+  send: (clientId: string, versionId: string, input: { recipientName: string; recipientEmail: string; recipientRole: ProfileReviewerRole }) =>
+    apiFetch<{ version: ProfileVersion; mailStatus: string; expiresAt: string; reviewLink: string | null }>(
+      `/clients/${clientId}/profile/versions/${versionId}/send`,
+      { method: "POST", json: input }
+    ),
+  withdraw: (clientId: string, versionId: string) =>
+    apiFetch<{ version: ProfileVersion }>(`/clients/${clientId}/profile/versions/${versionId}/withdraw`, { method: "POST", json: {} }),
+  approveInPerson: (clientId: string, versionId: string, input: { approvedByName: string; approvedByRole: ProfileReviewerRole; clientAcknowledged?: boolean }) =>
+    apiFetch<{ version: ProfileVersion }>(`/clients/${clientId}/profile/versions/${versionId}/approve-in-person`, { method: "POST", json: input }),
+  /** The signed paper copy as the body; who signed in the query string. */
+  approveOnPaper: (
+    clientId: string,
+    versionId: string,
+    file: File,
+    meta: { approvedByName: string; approvedByRole: ProfileReviewerRole; clientAcknowledged?: boolean; signedOn?: string }
+  ) => {
+    const params = new URLSearchParams({ fileName: file.name, approvedByName: meta.approvedByName, approvedByRole: meta.approvedByRole });
+    if (meta.clientAcknowledged !== undefined) params.set("clientAcknowledged", String(meta.clientAcknowledged));
+    if (meta.signedOn) params.set("signedOn", meta.signedOn);
+    return sendRaw<{ version: ProfileVersion }>("POST", `/api/clients/${clientId}/profile/versions/${versionId}/approve-paper?${params}`, file);
+  },
+  requestChanges: (clientId: string, versionId: string, changeRequest: string) =>
+    apiFetch<{ version: ProfileVersion }>(`/clients/${clientId}/profile/versions/${versionId}/request-changes`, { method: "POST", json: { changeRequest } }),
+  signedCopyUrl: (clientId: string, versionId: string) => `/api/clients/${clientId}/profile/versions/${versionId}/signed-copy`,
+
+  // The reviewer's side: no session, the token from the emailed link is the key.
+  reviewOpen: (token: string, dateOfBirth?: string) =>
+    apiFetch<{ needsCheck: true; agencyName: string; recipientName: string } | ProfileReviewOpened>("/profile-review/open", {
+      method: "POST",
+      json: { token, dateOfBirth: dateOfBirth ?? "" },
+    }),
+  reviewRespond: (
+    token: string,
+    dateOfBirth: string,
+    answer: { decision: "approve"; signatureName: string; clientAcknowledged?: boolean } | { decision: "request_changes"; changeRequest: string }
+  ) => apiFetch<{ ok: true; status: ProfileStatus }>("/profile-review/respond", { method: "POST", json: { token, dateOfBirth, ...answer } }),
+};

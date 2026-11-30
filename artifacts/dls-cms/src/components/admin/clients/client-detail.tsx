@@ -17,6 +17,8 @@ import { ClientAuthorizationsTab, type AuthorizationUsage } from "./client-autho
 import { ClientFilesTab } from "./client-files-tab";
 import { ClientHealthTab } from "./client-health-tab";
 import { ClientPhoto } from "./client-photo";
+import { ClientProfileTab } from "./profile/client-profile-tab";
+import { useSearchParams } from "next/navigation";
 import { STATUS_VARIANT, clientName, formatDate } from "./format";
 
 /** A delivered service, as the page could see it: enough to count usage against an authorization. */
@@ -27,7 +29,7 @@ export interface DeliveredService {
   units: number;
 }
 
-export type ClientTab = "record" | "contacts" | "insurance" | "authorizations" | "files" | "health";
+export type ClientTab = "record" | "contacts" | "insurance" | "authorizations" | "profile" | "files" | "health";
 
 export function ClientDetail({
   id,
@@ -35,6 +37,8 @@ export function ClientDetail({
   isAdmin,
   today,
   delivered,
+  agencyName = "the agency",
+  canWriteProfile = false,
 }: {
   id: string;
   /** The tabs this person may see, in order. */
@@ -42,7 +46,13 @@ export function ClientDetail({
   isAdmin: boolean;
   today: string;
   delivered: DeliveredService[];
+  /** The organization's name, as the person-centered profile shows it. */
+  agencyName?: string;
+  /** Office roles write and send profiles. */
+  canWriteProfile?: boolean;
 }) {
+  // A link from an email or the roster can open a tab directly (?tab=profile).
+  const wanted = useSearchParams().get("tab") as ClientTab | null;
   const [client, setClient] = useState<ClientRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,6 +103,7 @@ export function ClientDetail({
     contacts: "Contacts",
     insurance: "Insurance",
     authorizations: "Services & authorizations",
+    profile: "Person-centered profile",
     files: "Files",
     health: "Health & support",
   };
@@ -127,7 +138,7 @@ export function ClientDetail({
         </p>
       )}
 
-      <Tabs defaultValue={tabs[0] ?? "record"}>
+      <Tabs defaultValue={wanted && tabs.includes(wanted) ? wanted : tabs[0] ?? "record"}>
         <TabsList className="h-auto flex-wrap justify-start">
           {tabs.map((t) => (
             <TabsTrigger key={t} value={t}>{labels[t]}</TabsTrigger>
@@ -151,6 +162,11 @@ export function ClientDetail({
         {tabs.includes("authorizations") && (
           <TabsContent value="authorizations" className="mt-4">
             <ClientAuthorizationsTab clientId={client.id} today={today} usage={usage} planStart={client.servicePlanStart} planEnd={client.servicePlanEnd} />
+          </TabsContent>
+        )}
+        {tabs.includes("profile") && (
+          <TabsContent value="profile" className="mt-4">
+            <ClientProfileTab client={client} today={today} agencyName={agencyName} canWrite={canWriteProfile} />
           </TabsContent>
         )}
         {tabs.includes("files") && (

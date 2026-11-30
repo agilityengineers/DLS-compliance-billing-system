@@ -289,3 +289,41 @@ export function leadAssignedEmail(input: { fullName: string; assignedBy: string;
   });
   return { kind: "lead.assigned", sender: "noreply", subject: "An inquiry was assigned to you", phi: false, ...body };
 }
+
+// ── Person-centered profiles ────────────────────────────────────────────────
+// The review link goes to the client or their guardian. Nothing from the
+// profile is in the email, and neither is the client's name: the message only
+// says that something is waiting, and the page behind the link asks for the
+// client's date of birth before it shows anything.
+
+export function profileReviewEmail(input: { recipientName: string; orgName: string; link: string; expiresAt: Date }): MailMessage {
+  const body = render({
+    heading: "A profile is ready for your review",
+    lines: [
+      `Hello ${input.recipientName},`,
+      `${input.orgName} has written a person-centered profile and would like you to look it over.`,
+      "You can read it, ask for changes, or approve it. Take the time you need, and share it with family if that helps.",
+      `The link works until ${input.expiresAt.toDateString()}. To open the profile you will be asked for a date of birth.`,
+    ],
+    action: { label: "Review the profile", url: input.link },
+    footer: NO_REPLY_FOOTER,
+  });
+  return { kind: "profile.review_requested", sender: "noreply", subject: `A profile from ${input.orgName} is ready for your review`, phi: false, ...body };
+}
+
+export function profileAnsweredEmail(input: { fullName: string; orgName: string; approved: boolean; link: string }): MailMessage {
+  const body = render({
+    heading: input.approved ? "A profile was approved" : "Changes were requested on a profile",
+    lines: [
+      `Hello ${input.fullName},`,
+      input.approved
+        ? `A person-centered profile you sent for review at ${input.orgName} has been approved.`
+        : `The person reviewing a person-centered profile you sent at ${input.orgName} has asked for changes.`,
+      "Open the portal to see which profile and what was said. Nothing about the client is in this email.",
+    ],
+    action: { label: "Open the profile", url: input.link },
+    footer: NO_REPLY_FOOTER,
+  });
+  return { kind: "profile.review_answered", sender: "noreply", subject: input.approved ? "A profile was approved" : "Changes were requested on a profile", phi: false, ...body };
+}
+

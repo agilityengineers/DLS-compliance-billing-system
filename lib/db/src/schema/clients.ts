@@ -117,6 +117,7 @@ export const CLIENT_FILE_CATEGORIES = [
   "CSR / individualized plan",
   "DVR information",
   "Guardianship papers",
+  "Person-centered profile",
   "Rep payee paperwork",
   "Insurance card",
   "Medicaid card",

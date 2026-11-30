@@ -8,3 +8,4 @@ export * from "./leads";
 export * from "./billing";
 export * from "./website";
 export * from "./staff";
+export * from "./profiles";

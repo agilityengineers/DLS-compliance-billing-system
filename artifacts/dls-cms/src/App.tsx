@@ -17,6 +17,7 @@ import LogoutPage from "@/app/auth/logout/page";
 import ResetPasswordPage from "@/app/auth/reset/page";
 import AuthCallbackPage from "@/app/auth/callback/page";
 import SetPasswordPage from "@/app/auth/set-password/page";
+import ProfileReviewPage from "@/app/profile-review/page";
 
 // ── Admin pages ───────────────────────────────────────────────────────────
 import AdminDashboard from "@/app/admin/page";
@@ -113,6 +114,8 @@ function Router() {
       <Route path="/auth/logout">{() => <LogoutPage />}</Route>
       <Route path="/auth/reset">{() => <ResetPasswordPage />}</Route>
       <Route path="/auth/set-password">{() => <SetPasswordPage />}</Route>
+      {/* Where a client or guardian reviews their person-centered profile; no account, the emailed link is the key. */}
+      <Route path="/profile-review">{() => <ProfileReviewPage />}</Route>
       <Route path="/auth/callback">{() => <AuthCallbackPage />}</Route>
 
       {/* Admin console */}
