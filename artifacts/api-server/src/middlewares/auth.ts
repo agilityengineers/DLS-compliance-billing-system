@@ -217,6 +217,7 @@ const SESSIONLESS_PREFIXES = [
   "/api/healthz",
   "/api/readyz",
   "/api/public/",
+  "/api/profile-review/",
   "/api/jobs/",
   "/api/auth/login",
   "/api/auth/forgot-password",

@@ -7,9 +7,10 @@
 //   PROVENANCE   — the verification record. Who checked this requirement's
 //                  legal basis against the primary source, and when.
 //
-// Both are audited. The sign-off is attributed to the REAL user, never the
-// impersonation target: a compliance record has to name the person who
-// actually made it.
+// Both are audited: by the API server under real sign-in, where the registry
+// is persisted, and in the demo store's trail under demo sign-in. The sign-off
+// is attributed to the REAL user, never the impersonation target: a compliance
+// record has to name the person who actually made it.
 "use server";
 
 import { revalidatePath } from "next/cache";
@@ -37,7 +38,9 @@ export async function saveRequirementToggles(input: unknown) {
   if (!parsed.success) return { ok: false as const, error: "Invalid requirement toggle." };
   const { requirementId, ...patch } = parsed.data;
   const res = await updateRequirement(requirementId, patch, ctx.auditCtx);
-  refresh();
+  // A refused or unreachable save changed nothing. Re-rendering the screens
+  // then would only wipe the message that says so.
+  if (res.ok) refresh();
   return res;
 }
 
@@ -70,6 +73,6 @@ export async function confirmRequirement(input: unknown) {
     },
     ctx.auditCtx
   );
-  refresh();
+  if (res.ok) refresh();
   return res;
 }

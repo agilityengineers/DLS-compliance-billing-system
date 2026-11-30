@@ -194,9 +194,9 @@ export const FEATURE_CATALOG: readonly FeatureDef[] = [
   {
     key: "clients.profile",
     label: "Person-centered profiles",
-    description: "About-me profile and goals per client, read by field staff at the door.",
+    description: "The about-me profile every client must have on file, written per service, with the client's or guardian's approval recorded each year.",
     category: "Client care",
-    status: "in_development",
+    status: "preview",
     launchDefault: false,
     adminConfigurable: true,
     employeeRoles: BOTH,

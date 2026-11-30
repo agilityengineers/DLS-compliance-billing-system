@@ -13,7 +13,7 @@ import { CARE_TEAM_CONTACT_KINDS, CLIENT_CONTACT_KIND_LABELS, clientsApi, type C
 import { errorMessage } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ContactForm, ContactSummary, contactToInput, emptyContact, isCareTeam } from "./client-contacts-tab";
+import { ContactForm, ContactSummary, agencyOf, contactToInput, emptyContact, isCareTeam } from "./client-contacts-tab";
 
 /** Newest role first; anyone without a start date goes last. */
 function byStartDesc(a: ClientContact, b: ClientContact) {
@@ -87,7 +87,7 @@ export function ClientCareTeam({
         onClick={() => setOpen((o) => !o)}
       >
         <span className="flex items-center gap-2">
-          Case managers &amp; external providers
+          Care team: case managers &amp; other agencies
           {count !== undefined && <Badge variant="muted">{count}</Badge>}
         </span>
         <span className="flex items-center gap-2 text-muted-foreground">
@@ -115,7 +115,7 @@ export function ClientCareTeam({
                 Add case manager
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={!members} onClick={() => setEditing({ id: "new", kind: "external_provider" })}>
-                Add external provider
+                Add another agency
               </Button>
             </div>
           )}
@@ -170,7 +170,7 @@ export function ClientCareTeam({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{c.name}</span>
                         <Badge variant="muted">{CLIENT_CONTACT_KIND_LABELS[c.kind]}</Badge>
-                        {c.relationship && <span className="text-muted-foreground">{c.relationship}</span>}
+                        {agencyOf(c) && <span className="text-muted-foreground">{agencyOf(c)}</span>}
                       </div>
                       <ContactSummary c={c} />
                     </div>
@@ -197,7 +197,7 @@ export function ClientCareTeam({
                 )
               )}
               {members.length === 0 && editing === null && (
-                <li className="px-3 py-3 text-sm text-muted-foreground">No case manager or external provider on file yet.</li>
+                <li className="px-3 py-3 text-sm text-muted-foreground">No case manager or other agency on file yet.</li>
               )}
             </ul>
           )}

@@ -66,6 +66,7 @@ export default async function ClientDetailPage(props: PageProps) {
   if (ctx.features.has("clients.contacts")) tabs.push("contacts");
   if (ctx.features.has("clients.insurance")) tabs.push("insurance");
   if (ctx.features.has("clients.authorizations")) tabs.push("authorizations");
+  if (ctx.features.has("clients.profile")) tabs.push("profile");
   if (ctx.features.has("clients.paperwork")) tabs.push("files");
   if (ctx.features.has("clients.health")) tabs.push("health");
 
@@ -80,5 +81,16 @@ export default async function ClientDetailPage(props: PageProps) {
       .map((n) => ({ date: n.date, service: (n.visit_type ?? "SCC") as DeliveredService["service"], units: n.calculated_billing_units ?? 0 }));
   }
 
-  return <ClientDetail id={id} tabs={tabs} isAdmin={ctx.effectiveUser!.role === "Admin"} today={agencyTodayIso()} delivered={delivered} />;
+  const role = ctx.effectiveUser!.role;
+  return (
+    <ClientDetail
+      id={id}
+      tabs={tabs}
+      isAdmin={role === "Admin"}
+      today={agencyTodayIso()}
+      delivered={delivered}
+      agencyName={ctx.org?.name ?? "the agency"}
+      canWriteProfile={role === "Admin" || role === "Scheduler"}
+    />
+  );
 }

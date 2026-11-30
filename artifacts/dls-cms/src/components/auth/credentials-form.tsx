@@ -1,4 +1,5 @@
-// components/auth/credentials-form.tsx — email + password sign-in, and the
+// components/auth/credentials-form.tsx — username + password sign-in (an
+// account without a username still uses its email), and the
 // second step when the account has a second factor.
 //
 // The API server verifies both and sets the httpOnly session cookie; this form
@@ -144,15 +145,17 @@ export function CredentialsForm() {
         <div>
           <h2 className="font-medium">Reset your password</h2>
           <p className="text-sm text-muted-foreground">
-            We will send a single-use link to your work address. Your administrator can also issue one.
+            We will send a single-use link to the email address on your account. Your administrator can also issue one.
           </p>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="forgot-email">Email</Label>
+          <Label htmlFor="forgot-email">Username or email</Label>
           <Input
             id="forgot-email"
-            type="email"
-            autoComplete="email"
+            type="text"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoComplete="username"
             autoFocus
             required
             value={email}
@@ -176,17 +179,20 @@ export function CredentialsForm() {
   return (
     <form onSubmit={submitPassword} className="space-y-3.5" noValidate>
       <div className="space-y-1.5">
-        <Label htmlFor="email">Email</Label>
+        <Label htmlFor="email">Username</Label>
         <Input
           id="email"
           name="email"
-          type="email"
-          autoComplete="email"
+          type="text"
+          autoCapitalize="none"
+          spellCheck={false}
+          autoComplete="username"
           autoFocus
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
+        <p className="text-xs text-muted-foreground">Not been given a username yet? Use your email address.</p>
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="password">Password</Label>

@@ -217,6 +217,26 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
       await api("PATCH", "/api/requirements/cpr_first_aid", { gating: true }, adminCookie);
     });
 
+    it("puts every change on the audit trail, with what it was before", async () => {
+      const marker = (await handle.pool.query("select coalesce(max(created_at), 'epoch') as at from audit_log")).rows[0].at;
+      await api("PATCH", "/api/requirements/qmap", { gating: false }, adminCookie);
+      const refused = await api("PATCH", "/api/requirements/qmap", { gating: true }, schedulerCookie);
+      expect(refused.status).toBe(403);
+
+      const { rows } = await handle.pool.query(
+        `select a.details, u.email from audit_log a join users u on u.id = a.actor_user_id
+          where a.action = 'requirements.updated' and a.target_id = 'qmap' and a.created_at > $1`,
+        [marker]
+      );
+      // One entry: the Admin's change. The refused write changed nothing and recorded nothing.
+      expect(rows).toHaveLength(1);
+      expect(rows[0].email).toBe("registry.admin@durablelifeskills.com");
+      expect(rows[0].details.before).toMatchObject({ required: true, gating: true });
+      expect(rows[0].details.after).toMatchObject({ required: true, gating: false });
+
+      await api("PATCH", "/api/requirements/qmap", { gating: true }, adminCookie);
+    });
+
     it("will not let a Scheduler change what blocks a claim", async () => {
       if (!schedulerCookie) return; // no scheduler account in this build
       const { status } = await api("PATCH", "/api/requirements/hipaa", { required: false }, schedulerCookie);

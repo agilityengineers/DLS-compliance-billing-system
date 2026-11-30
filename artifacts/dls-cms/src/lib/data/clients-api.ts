@@ -6,18 +6,46 @@
 import "server-only";
 import { isApiAuth } from "@/lib/auth/mode";
 import { apiFetch } from "@/lib/api/client";
-import type { ClientCreateInput, ClientRecord } from "@/lib/api/admin";
+import type { ClientCreateInput, ClientRecord, ClientServiceLine } from "@/lib/api/admin";
 import { getSessionContext } from "@/lib/auth/session";
 import { subscribeRevalidate } from "@/shims/nav-bridge";
 import type { Client } from "@/lib/supabase/types";
 
 let cached: Promise<Client[]> | null = null;
+let cachedServiceLines: Promise<ClientServiceLine[]> | null = null;
 subscribeRevalidate(() => {
   cached = null;
+  cachedServiceLines = null;
 });
 
 export function invalidateClients(): void {
   cached = null;
+  cachedServiceLines = null;
+}
+
+/**
+ * Every client's services (the authorization records), for claim readiness.
+ * Empty when the capability is off for the viewer or the API cannot be
+ * reached: readiness then falls back to the weekly figures on the client
+ * record, exactly as it worked before services were records.
+ */
+export function listServiceLines(): Promise<ClientServiceLine[]> {
+  if (!isApiAuth()) return Promise.resolve([]);
+  if (!cachedServiceLines) {
+    cachedServiceLines = (async () => {
+      const ctx = await getSessionContext();
+      if (!ctx.realUser || !ctx.effectiveUser?.org_id || !ctx.features.has("clients.authorizations")) return [];
+      try {
+        return (await apiFetch<{ authorizations: ClientServiceLine[] }>("/clients/authorizations")).authorizations;
+      } catch {
+        return [];
+      }
+    })().catch(() => {
+      cachedServiceLines = null;
+      return [];
+    });
+  }
+  return cachedServiceLines;
 }
 
 /** The API's camelCase record in the shape every client screen already reads. */

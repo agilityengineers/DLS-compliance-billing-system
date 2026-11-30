@@ -8,13 +8,24 @@
 //
 // The demo dataset is deterministic and dated relative to today, so these
 // assertions hold on any day the suite runs.
-import { describe, expect, it } from "vitest";
+//
+// The registry it is evaluated against is the demo store's copy, which is what
+// demo sign-in reads. Under real sign-in the registry comes from the API
+// instead; lib/data/__tests__/repo-credentialing.test.ts covers that.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { evaluateUnbilledNotes } from "../readiness";
 import { listRequirements, listStaffCredentials } from "@/lib/data/repo-credentialing";
 import { listUsers } from "@/lib/data/repo-core";
 import { listReliasCompletions, listReliasCourses } from "@/lib/data/repo-business";
 import { evaluateAndSummarize } from "@workspace/credentialing";
 import { agencyTodayIso } from "@workspace/time";
+
+beforeAll(() => {
+  vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "demo");
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 /** Credential blockers per staff member, straight from the demo dataset. */
 async function blockersByStaff(): Promise<Map<string, string[]>> {

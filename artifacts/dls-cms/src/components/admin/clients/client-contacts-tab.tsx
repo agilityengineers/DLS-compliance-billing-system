@@ -20,6 +20,8 @@ export const emptyContact = (kind: ClientContactKind = "responsible_party"): Cli
   kind,
   name: "",
   relationship: "",
+  organization: "",
+  serviceType: "",
   phone: "",
   phoneWork: "",
   phoneCell: "",
@@ -36,6 +38,32 @@ export const emptyContact = (kind: ClientContactKind = "responsible_party"): Cli
 
 export const isCareTeam = (kind: ClientContactKind) => CARE_TEAM_CONTACT_KINDS.includes(kind);
 
+/** Suggestions for "Type of service"; anything else can be typed. */
+export const CARE_TEAM_SERVICE_TYPES = [
+  "Case management",
+  "Residential",
+  "Day program",
+  "Supported employment",
+  "Behavioral services",
+  "Mental health",
+  "Occupational therapy",
+  "Physical therapy",
+  "Speech therapy",
+  "Primary care",
+  "Nursing",
+  "Transportation",
+  "Respite",
+  "School / education",
+] as const;
+
+/**
+ * Who a care-team member works for. Records saved before the agency had a
+ * field of its own kept it under "Agency / specialty" (the relationship
+ * column), so that still shows until the contact is next edited.
+ */
+export const agencyOf = (c: { kind: ClientContactKind; organization?: string | null; relationship?: string | null }) =>
+  c.organization || (isCareTeam(c.kind) ? c.relationship : null) || null;
+
 /**
  * One contact's fields. `kinds` narrows the Role choices (the Care team
  * drop-down offers only case manager and external provider). `nested` renders
@@ -50,6 +78,7 @@ export function ContactForm({
   kinds = KINDS,
   nested = false,
   idPrefix = "contact",
+  submitLabel = "Save contact",
 }: {
   initial: ClientContactInput;
   onCancel: () => void;
@@ -58,6 +87,7 @@ export function ContactForm({
   kinds?: readonly ClientContactKind[];
   nested?: boolean;
   idPrefix?: string;
+  submitLabel?: string;
 }) {
   const [form, setForm] = useState<ClientContactInput>(initial);
   const set = (key: keyof ClientContactInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
@@ -80,16 +110,36 @@ export function ContactForm({
             ))}
           </select>
         </div>
-        <div className="space-y-1.5"><Label htmlFor={id("name")}>Name</Label><Input id={id("name")} required value={form.name} onChange={set("name")} /></div>
+        {careTeam && (
+          <div className="space-y-1.5">
+            <Label htmlFor={id("organization")}>Agency name</Label>
+            <Input
+              id={id("organization")}
+              value={form.organization ?? ""}
+              onChange={set("organization")}
+              placeholder={form.kind === "case_manager" ? "Case management agency" : "The agency or practice"}
+            />
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <Label htmlFor={id("name")}>{careTeam ? "Provider name" : "Name"}</Label>
+          <Input id={id("name")} required value={form.name} onChange={set("name")} placeholder={careTeam ? "The person on the team" : undefined} />
+        </div>
         {careTeam ? (
           <div className="space-y-1.5">
-            <Label htmlFor={id("relationship")}>Agency / specialty</Label>
+            <Label htmlFor={id("serviceType")}>Type of service</Label>
             <Input
-              id={id("relationship")}
-              value={form.relationship ?? ""}
-              onChange={set("relationship")}
-              placeholder={form.kind === "case_manager" ? "Case management agency" : "Therapist, PCP, behaviorist…"}
+              id={id("serviceType")}
+              list={id("serviceTypes")}
+              value={form.serviceType ?? ""}
+              onChange={set("serviceType")}
+              placeholder={form.kind === "case_manager" ? "Case management" : "Residential, therapy, day program…"}
             />
+            <datalist id={id("serviceTypes")}>
+              {CARE_TEAM_SERVICE_TYPES.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
           </div>
         ) : (
           <div className="space-y-1.5"><Label htmlFor={id("relationship")}>Relationship</Label><Input id={id("relationship")} value={form.relationship ?? ""} onChange={set("relationship")} placeholder="Mother, sister, friend…" /></div>
@@ -123,7 +173,7 @@ export function ContactForm({
         Primary contact — call this person first
       </label>
       <div className="flex gap-2">
-        <Button type={nested ? "button" : "submit"} size="sm" disabled={!canSave} onClick={nested ? submit : undefined}>{busy ? "Saving…" : "Save contact"}</Button>
+        <Button type={nested ? "button" : "submit"} size="sm" disabled={!canSave} onClick={nested ? submit : undefined}>{busy ? "Saving…" : submitLabel}</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </>
@@ -161,9 +211,10 @@ export function ContactForm({
 }
 
 /** The one-line summary of how to reach a contact, shared with the Care team section. */
-export function ContactSummary({ c }: { c: ClientContact }) {
+export function ContactSummary({ c }: { c: Pick<ClientContact, "phone" | "phoneWork" | "phoneCell" | "email" | "npi" | "startDate" | "address1" | "city" | "state" | "zip" | "serviceType"> }) {
   return (
     <div className="flex flex-wrap gap-x-4 text-muted-foreground">
+      {c.serviceType && <span>{c.serviceType}</span>}
       {c.phone && <span>{c.phone}</span>}
       {c.phoneWork && <span>Work {c.phoneWork}</span>}
       {c.phoneCell && <span>Cell {c.phoneCell}</span>}
@@ -183,10 +234,15 @@ export function formatIsoDate(iso: string) {
 }
 
 export function contactToInput(c: ClientContact): ClientContactInput {
+  // Editing an older care-team contact moves its "Agency / specialty" text
+  // into the agency field, where it belongs from now on.
+  const legacyAgency = isCareTeam(c.kind) && !c.organization;
   return {
     kind: c.kind,
     name: c.name,
-    relationship: c.relationship ?? "",
+    relationship: legacyAgency ? "" : c.relationship ?? "",
+    organization: legacyAgency ? c.relationship ?? "" : c.organization ?? "",
+    serviceType: c.serviceType ?? "",
     phone: c.phone ?? "",
     phoneWork: c.phoneWork ?? "",
     phoneCell: c.phoneCell ?? "",
@@ -287,7 +343,7 @@ export function ClientContactsTab({ clientId }: { clientId: string }) {
                   <span className="font-medium">{c.name}</span>
                   <Badge variant="muted">{CLIENT_CONTACT_KIND_LABELS[c.kind]}</Badge>
                   {c.isPrimary && <Badge variant="success">Primary</Badge>}
-                  {c.relationship && <span className="text-muted-foreground">{c.relationship}</span>}
+                  {isCareTeam(c.kind) ? agencyOf(c) && <span className="text-muted-foreground">{agencyOf(c)}</span> : c.relationship && <span className="text-muted-foreground">{c.relationship}</span>}
                 </div>
                 <ContactSummary c={c} />
                 {c.notes && <p className="whitespace-pre-wrap text-muted-foreground">{c.notes}</p>}

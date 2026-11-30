@@ -6,6 +6,7 @@ import { checkAccess } from "@/lib/rbac/access";
 import { isApiAuth } from "@/lib/auth/mode";
 import { leadsApi } from "@/lib/api/admin";
 import { NewClientForm, type IntakePrefill } from "./new-client-form";
+import { agencyTodayIso } from "@workspace/time";
 
 export default async function NewClientPage(props: PageProps) {
   const { ctx, denied } = await checkAccess({ feature: "clients.core" });
@@ -24,5 +25,16 @@ export default async function NewClientPage(props: PageProps) {
     }
   }
   // The photo is stored by the API, so it is offered only with real sign-in.
-  return <NewClientForm prefill={prefill} photoEnabled={isApiAuth()} />;
+  // So are the guardian, the rep payee, the care team and the services; the
+  // last two additionally need the capability that adding one afterwards does.
+  return (
+    <NewClientForm
+      prefill={prefill}
+      photoEnabled={isApiAuth()}
+      detailsEnabled={isApiAuth()}
+      careTeamEnabled={isApiAuth() && ctx.features.has("clients.contacts")}
+      servicesEnabled={isApiAuth() && ctx.features.has("clients.authorizations")}
+      today={agencyTodayIso()}
+    />
+  );
 }

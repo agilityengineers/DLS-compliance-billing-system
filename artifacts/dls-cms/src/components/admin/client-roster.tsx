@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, THead, TBody } from "@/components/ui/table";
+import type { ProfileSummaryRow } from "@/lib/api/admin";
+import { profileStanding, type ProfileStanding } from "@/components/admin/clients/profile/standing";
 
 const STATUSES = ["Active", "Interim", "Inactive", "Discharged", "Deceased"] as const;
 const STATUS_VARIANT: Record<string, "success" | "warning" | "muted" | "destructive"> = {
@@ -60,7 +62,40 @@ function toCsv(rows: Client[]): string {
   return [header.join(","), ...lines].join("\r\n");
 }
 
-export function ClientRoster({ clients, today }: { clients: Client[]; today: string }) {
+/** The clients a person-centered profile is expected for: real records of people currently served. */
+const needsProfile = (client: Client) => Boolean(client.is_record) && ((client.status ?? "Active") === "Active" || client.status === "Interim");
+
+export function ClientRoster({
+  clients,
+  today,
+  profiles = null,
+}: {
+  clients: Client[];
+  today: string;
+  /** Where each client's person-centered profile stands; null when the capability is off for the viewer. */
+  profiles?: ProfileSummaryRow[] | null;
+}) {
+  const standingOf = useMemo(() => {
+    if (!profiles) return null;
+    const byClient = new Map(profiles.map((p) => [p.clientId, p]));
+    return (client: Client): ProfileStanding => {
+      const p = byClient.get(client.id);
+      return profileStanding(p?.latest, p?.approved, today);
+    };
+  }, [profiles, today]);
+  /** Everyone whose profile is missing, waiting on someone, or coming up for its yearly approval. */
+  const attention = useMemo(
+    () =>
+      standingOf
+        ? clients
+            .filter(needsProfile)
+            .map((client) => ({ client, standing: standingOf(client) }))
+            .filter((x) => x.standing.kind !== "current")
+            .sort((a, b) => Number(b.standing.missing) - Number(a.standing.missing) || a.client.last_name.localeCompare(b.client.last_name))
+        : [],
+    [clients, standingOf]
+  );
+  const [showAttention, setShowAttention] = useState(true);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<string>("Active");
   const needle = query.trim().toLowerCase();
@@ -123,11 +158,43 @@ export function ClientRoster({ clients, today }: { clients: Client[]; today: str
           Export spreadsheet ({rows.length})
         </Button>
       </div>
+      {standingOf && attention.length > 0 && (
+        <section className="rounded-card border border-border bg-card" aria-labelledby="profiles-attention-heading">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+            aria-expanded={showAttention}
+            onClick={() => setShowAttention((s) => !s)}
+          >
+            <span id="profiles-attention-heading" className="flex flex-wrap items-center gap-2 font-medium">
+              Person-centered profiles to follow up
+              <Badge variant={attention.some((a) => a.standing.missing) ? "destructive" : "warning"}>{attention.length}</Badge>
+            </span>
+            <span className="text-xs text-muted-foreground">{showAttention ? "Hide" : "Show"}</span>
+          </button>
+          {showAttention && (
+            <ul className="divide-y divide-border border-t border-border text-sm">
+              {attention.map(({ client, standing }) => (
+                <li key={client.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Link href={`/admin/clients/${client.id}?tab=profile`} className="font-medium text-plum hover:underline">
+                      {client.first_name} {client.last_name}
+                    </Link>
+                    <span className="text-muted-foreground">{standing.detail}</span>
+                  </span>
+                  <Badge variant={standing.variant}>{standing.label}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <Table>
         <THead>
           <tr>
             <th>Name</th><th>Status</th><th>Medicaid ID</th><th>Date of birth</th><th>Diagnoses</th>
             <th>Authorization</th><th>Case manager / CCB</th><th>Plan window</th>
+            {standingOf && <th>Profile</th>}
           </tr>
         </THead>
         <TBody>
@@ -180,12 +247,23 @@ export function ClientRoster({ clients, today }: { clients: Client[]; today: str
                     </span>
                   )}
                 </td>
+                {standingOf && (
+                  <td>
+                    {needsProfile(client) ? (
+                      <Link href={`/admin/clients/${client.id}?tab=profile`} title={standingOf(client).detail}>
+                        <Badge variant={standingOf(client).variant} className="whitespace-nowrap">{standingOf(client).label}</Badge>
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={8} className="py-8 text-center text-muted-foreground">
+              <td colSpan={standingOf ? 9 : 8} className="py-8 text-center text-muted-foreground">
                 No {status === "all" ? "" : `${status.toLowerCase()} `}clients{needle ? " matching your search" : ""}.
               </td>
             </tr>

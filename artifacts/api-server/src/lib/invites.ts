@@ -34,6 +34,7 @@ export async function sendInvite(
   const result = await mailer.send(
     inviteEmail({
       fullName: input.user.fullName,
+      username: input.user.username,
       orgName: input.orgName,
       roleLabel: ROLE_LABELS[(input.user.role as Role) ?? "Field_Staff"] ?? input.user.role,
       link: mailer.link(`/auth/set-password?token=${token}`),

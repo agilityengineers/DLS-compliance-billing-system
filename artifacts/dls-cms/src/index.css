@@ -53,3 +53,21 @@ body {
 .field-surface select {
   min-height: 44px;
 }
+
+/* Printing a person-centered profile: only the profile itself goes on paper,
+   whatever screen it was opened from. */
+@media print {
+  body:has(.pcp-print) * {
+    visibility: hidden;
+  }
+  body:has(.pcp-print) .pcp-print,
+  body:has(.pcp-print) .pcp-print * {
+    visibility: visible;
+  }
+  body:has(.pcp-print) .pcp-print {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    border: 0;
+  }
+}
