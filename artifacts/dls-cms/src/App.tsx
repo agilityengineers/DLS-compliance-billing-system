@@ -41,6 +41,8 @@ import AdminRequirements from "@/app/admin/requirements/page";
 import AdminSchedule from "@/app/admin/schedule/page";
 import AdminSettings from "@/app/admin/settings/page";
 import AdminStaff from "@/app/admin/staff/page";
+import AdminStaffNew from "@/app/admin/staff/new/page";
+import AdminStaffDetail from "@/app/admin/staff/[id]/page";
 import AdminPlatform from "@/app/admin/platform/page";
 import AdminPlatformOrganizations from "@/app/admin/platform/organizations/page";
 import AdminPlatformAccounts from "@/app/admin/platform/accounts/page";
@@ -141,6 +143,11 @@ function Router() {
       <Route path="/admin/schedule">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminSchedule as AsyncComponent)} />}</Route>
       <Route path="/admin/settings">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminSettings as AsyncComponent)} />}</Route>
       <Route path="/admin/staff">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminStaff as AsyncComponent)} />}</Route>
+      {/* Static path first, so "new" is never read as a staff id. */}
+      <Route path="/admin/staff/new">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminStaffNew as AsyncComponent)} />}</Route>
+      <Route path="/admin/staff/:id">
+        {(params) => <AsyncRoute loader={withLayout(AdminLayout, AdminStaffDetail as AsyncComponent)} params={params as Record<string, string>} />}
+      </Route>
       <Route path="/admin/platform">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminPlatform as AsyncComponent)} />}</Route>
       <Route path="/admin/platform/organizations">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminPlatformOrganizations as AsyncComponent)} />}</Route>
       <Route path="/admin/platform/accounts">{() => <AsyncRoute loader={withLayout(AdminLayout, AdminPlatformAccounts as AsyncComponent)} />}</Route>

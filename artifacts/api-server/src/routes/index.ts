@@ -12,6 +12,7 @@ import { leadsRouter } from "./leads";
 import { orgRouter } from "./org";
 import { platformRouter } from "./platform";
 import { publicRouter } from "./public";
+import { staffRouter } from "./staff";
 import { websiteRouter } from "./website";
 import type { FeedFetcher } from "../lib/website-feeds";
 
@@ -33,6 +34,7 @@ export function apiRouter(db: Db, config: AppConfig, deps: RouterDeps): IRouter 
   router.use(clientsRouter(db, config, deps));
   router.use(billingRouter(db, config, deps));
   router.use(credentialingRouter(db));
+  router.use(staffRouter(db, config, deps));
   router.use(jobsRouter(db, config, deps));
   return router;
 }

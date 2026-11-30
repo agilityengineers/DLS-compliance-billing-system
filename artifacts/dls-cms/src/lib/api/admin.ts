@@ -8,6 +8,8 @@ export interface AccountRow {
   id: string;
   orgId: string | null;
   email: string;
+  /** What the person signs in with, when they have one; otherwise they sign in with the email. */
+  username?: string | null;
   fullName: string;
   role: Role;
   status: "Active" | "Suspended";
@@ -141,12 +143,12 @@ export const orgApi = {
       json: patch,
     }),
   users: () => apiFetch<{ users: AccountRow[] }>("/org/users"),
-  createUser: (input: { email: string; fullName: string; role: OrgRole; password?: string }) =>
+  createUser: (input: { email: string; username?: string; fullName: string; role: OrgRole; password?: string }) =>
     apiFetch<{ user: AccountRow; temporaryPassword: string | null; invite: InviteResult | null }>("/org/users", {
       method: "POST",
       json: input,
     }),
-  updateUser: (id: string, patch: { fullName?: string; role?: OrgRole; status?: "Active" | "Suspended" }) =>
+  updateUser: (id: string, patch: { fullName?: string; role?: OrgRole; status?: "Active" | "Suspended"; username?: string }) =>
     apiFetch<{ user: AccountRow }>(`/org/users/${id}`, { method: "PATCH", json: patch }),
   resetPassword: (id: string, password?: string) =>
     apiFetch<{ temporaryPassword: string | null }>(`/org/users/${id}/reset-password`, { method: "POST", json: password ? { password } : {} }),
@@ -1296,4 +1298,141 @@ export const websiteApi = {
   updateBlock: (id: string, patch: Partial<WebsiteFeedBlockInput>) =>
     apiFetch<{ block: WebsiteFeedBlockRow }>(`/platform/website/blocks/${id}`, { method: "PATCH", json: patch }),
   removeBlock: (id: string) => apiFetch<{ ok: true }>(`/platform/website/blocks/${id}`, { method: "DELETE" }),
+};
+
+// ── staff: adding a person, their profile, documents and credential evidence ──
+// Mirrors artifacts/api-server/src/routes/staff.ts.
+export const WEEK_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type WeekDay = (typeof WEEK_DAYS)[number];
+export const WEEK_DAY_LABELS: Record<WeekDay, string> = {
+  mon: "Monday",
+  tue: "Tuesday",
+  wed: "Wednesday",
+  thu: "Thursday",
+  fri: "Friday",
+  sat: "Saturday",
+  sun: "Sunday",
+};
+
+export interface DayAvailability {
+  available: boolean;
+  /** HH:MM, 24-hour; "" when no times were given. */
+  start: string;
+  end: string;
+}
+
+export interface StaffAvailability {
+  days: Partial<Record<WeekDay, DayAvailability>>;
+  notes: string;
+}
+
+export interface StaffProfile {
+  hireDate: string | null;
+  jobTitle: string | null;
+  phone: string | null;
+  /** null = nobody has asked yet. */
+  hadPriorRelias: boolean | null;
+  priorReliasEmployer: string | null;
+  /** The day Relias confirmed the earlier training was moved across. */
+  reliasTransferredOn: string | null;
+  availability: StaffAvailability | null;
+  updatedAt: string;
+}
+
+export interface StaffProfileInput {
+  hireDate?: string;
+  jobTitle?: string;
+  phone?: string;
+  hadPriorRelias?: boolean | null;
+  priorReliasEmployer?: string;
+  reliasTransferredOn?: string;
+  availability?: StaffAvailability | null;
+}
+
+export interface StaffDocument {
+  id: string;
+  userId: string;
+  /** The credentialing requirement this document is evidence for, if any. */
+  requirementId: string | null;
+  label: string;
+  documentNumber: string | null;
+  issuedOn: string | null;
+  expiresOn: string | null;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface StaffDocumentMeta {
+  fileName: string;
+  label: string;
+  requirementId?: string;
+  documentNumber?: string;
+  issuedOn?: string;
+  expiresOn?: string;
+  notes?: string;
+}
+
+/** Credential evidence in the engine's own shape (see @workspace/credentialing). */
+export interface StaffCredentialEvidence {
+  staff_id: string;
+  requirement_id: string;
+  status: "verified" | "in_progress" | "not_started" | "failed" | "waived";
+  completed_on: string | null;
+  expires_on: string | null;
+  note: string | null;
+  waived_by: string | null;
+  waive_reason: string | null;
+}
+
+export interface StaffMember {
+  user: AccountRow;
+  profile: StaffProfile | null;
+  documents: StaffDocument[];
+  credentials: StaffCredentialEvidence[];
+}
+
+export interface NewStaffInput extends StaffProfileInput {
+  fullName: string;
+  username: string;
+  email: string;
+  role?: OrgRole;
+}
+
+export interface StaffAvailabilityRow {
+  id: string;
+  fullName: string;
+  role: string;
+  jobTitle: string | null;
+  availability: StaffAvailability | null;
+}
+
+export const staffApi = {
+  list: () => apiFetch<{ staff: StaffMember[]; documentMaxBytes: number; documentContentTypes: string[] }>("/staff"),
+  get: (id: string) => apiFetch<{ staff: StaffMember; documentMaxBytes: number; documentContentTypes: string[] }>(`/staff/${id}`),
+  create: (input: NewStaffInput) =>
+    apiFetch<{ staff: StaffMember; temporaryPassword: string | null; invite: InviteResult | null }>("/staff", { method: "POST", json: input }),
+  update: (id: string, patch: StaffProfileInput & { fullName?: string; username?: string }) =>
+    apiFetch<{ staff: StaffMember }>(`/staff/${id}`, { method: "PATCH", json: patch }),
+  /** The bytes go as the body and the record as the query string; see the API route. */
+  uploadDocument: (id: string, file: File, meta: StaffDocumentMeta) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(meta)) if (value !== undefined && value !== "") params.set(key, String(value));
+    return sendRaw<{ document: StaffDocument; staff: StaffMember }>("POST", `/api/staff/${id}/documents?${params}`, file);
+  },
+  removeDocument: (id: string, documentId: string) =>
+    apiFetch<{ ok: true; staff: StaffMember }>(`/staff/${id}/documents/${documentId}`, { method: "DELETE" }),
+  /** A download, so it goes through the browser rather than fetch. */
+  documentUrl: (id: string, documentId: string) => `/api/staff/${id}/documents/${documentId}/content`,
+  recordCredential: (
+    id: string,
+    requirementId: string,
+    input: { status: StaffCredentialEvidence["status"]; completedOn?: string; expiresOn?: string; note?: string; waiveReason?: string }
+  ) => apiFetch<{ staff: StaffMember }>(`/staff/${id}/credentials/${requirementId}`, { method: "PUT", json: input }),
+  /** Who can work when, for whoever builds the schedule. */
+  availability: () => apiFetch<{ staff: StaffAvailabilityRow[] }>("/staff/availability"),
+  /** The organization's credential evidence, for the screens that evaluate it. */
+  credentials: () => apiFetch<{ credentials: StaffCredentialEvidence[] }>("/staff/credentials"),
 };

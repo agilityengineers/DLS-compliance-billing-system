@@ -25,6 +25,8 @@ import { activeWindowRows } from "../lib/support-windows";
 import {
   findUserByEmail,
   findUserById,
+  findUserByUsernameOrEmail,
+  findUserForSignIn,
   hasCompletedHandover,
   normalizeEmail,
   toPublicUser,
@@ -40,6 +42,10 @@ import {
 import { actorOf, requireAuth, requireAuthContext, requireRealRole, roleOf, type AuthContext } from "../middlewares/auth";
 
 const LoginBody = z.object({
+  /**
+   * The username, or the email address of an account that has no username.
+   * The field keeps its name so existing callers go on working.
+   */
   email: z.string().trim().min(1).max(320),
   password: z.string().min(1).max(200),
   /** Optional for API callers that already hold the code. */
@@ -102,7 +108,7 @@ export function authRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }):
     user = currentUser;
     if (isRetiredCredential(user.passwordHash)) {
       await revokeAllSessions(db, user.id);
-      throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
+      throw new HttpError(401, "INVALID_CREDENTIALS", "Username or password is incorrect.");
     }
     const ip = req.ip ?? null;
     const { token } = await createSession(db, { userId: user.id, ip, userAgent: req.get("user-agent") ?? null }, config);
@@ -148,7 +154,7 @@ export function authRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }):
       );
     }
 
-    const user = await findUserByEmail(db, email);
+    const user = await findUserForSignIn(db, email);
     const ok = user
       ? await verifyPassword(body.password, user.passwordHash)
       : await verifyPassword(body.password, await DUMMY_HASH_PROMISE);
@@ -174,7 +180,7 @@ export function authRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }):
           ip,
         });
       }
-      throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
+      throw new HttpError(401, "INVALID_CREDENTIALS", "Username or password is incorrect.");
     }
 
     if (user.status !== "Active") {
@@ -361,7 +367,7 @@ export function authRouter(db: Db, config: AppConfig, deps: { mailer: Mailer }):
       windowMs: config.loginWindowMs,
     });
     if (limiter.retryAfterSeconds === 0) {
-      const user = await findUserByEmail(db, email);
+      const user = await findUserByUsernameOrEmail(db, email);
       if (user && user.status === "Active") {
         await sendPasswordReset(db, deps.mailer, config, { user, createdBy: null });
         await recordAudit(db, {

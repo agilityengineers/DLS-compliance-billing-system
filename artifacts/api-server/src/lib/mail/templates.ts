@@ -82,6 +82,8 @@ const NO_REPLY_FOOTER = "This message was sent automatically by the DLS Portal. 
 
 export function inviteEmail(input: {
   fullName: string;
+  /** What the person signs in with, when it is not this email address. */
+  username?: string | null;
   orgName: string;
   roleLabel: string;
   link: string;
@@ -92,6 +94,7 @@ export function inviteEmail(input: {
     lines: [
       `Hello ${input.fullName},`,
       `An account has been created for you at ${input.orgName} as ${input.roleLabel}.`,
+      ...(input.username ? [`Your username is ${input.username}. You sign in with it, not with your email address.`] : []),
       "Choose a password to finish setting it up. The link below works once.",
       `It expires on ${input.expiresAt.toDateString()}.`,
     ],

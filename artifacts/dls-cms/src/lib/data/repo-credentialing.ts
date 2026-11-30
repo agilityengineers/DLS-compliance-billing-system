@@ -15,6 +15,8 @@
 import "server-only";
 
 import { isDemoMode } from "@/lib/demo/mode";
+import { isApiAuth } from "@/lib/auth/mode";
+import { apiFetch } from "@/lib/api/client";
 import { getDemoStore, type AuditContext } from "@/lib/data/demo/store";
 import {
   listRequirements as apiListRequirements,
@@ -33,6 +35,20 @@ function fromApi(r: ApiRequirement): Requirement {
   };
 }
 
+/**
+ * Credential evidence for the organization's real accounts, from the API.
+ * Empty without real sign-in or when the API cannot be reached: an account
+ * then simply shows nothing on file, never someone else's evidence.
+ */
+async function listAccountCredentials(): Promise<StaffCredentialRecord[]> {
+  if (!isApiAuth()) return [];
+  try {
+    return (await apiFetch<{ credentials: StaffCredentialRecord[] }>("/staff/credentials")).credentials;
+  } catch {
+    return [];
+  }
+}
+
 /** Registry rows, in display order. */
 export async function listRequirements(): Promise<Requirement[]> {
   if (isDemoMode()) return [...getDemoStore().data.requirements];
@@ -42,8 +58,11 @@ export async function listRequirements(): Promise<Requirement[]> {
 /** Credential evidence. Pass a staff id to narrow; omit for the whole roster. */
 export async function listStaffCredentials(staffId?: string): Promise<StaffCredentialRecord[]> {
   if (isDemoMode()) {
-    const rows = getDemoStore().data.staffCredentials;
-    return staffId ? rows.filter((r) => r.staff_id === staffId) : [...rows];
+    // The practice staff's evidence lives in the demo store; the evidence for
+    // the organization's REAL accounts (documents uploaded, checks recorded)
+    // lives in the API. Both are read, the same merge the staff list does.
+    const rows = [...getDemoStore().data.staffCredentials, ...(await listAccountCredentials())];
+    return staffId ? rows.filter((r) => r.staff_id === staffId) : rows;
   }
   const rows = await apiListStaffCredentials(staffId ? { staffId } : undefined);
   return rows.map((r) => ({

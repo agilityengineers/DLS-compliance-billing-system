@@ -7,6 +7,7 @@ import { ScheduleBoard } from "@/components/admin/schedule-board";
 import { GenerateRecurringButton } from "@/components/admin/generate-recurring-button";
 import { DesktopWorkspace } from "@/components/admin/desktop-workspace";
 import { ServicesToSchedule } from "@/components/admin/services-to-schedule";
+import { StaffAvailabilityPanel } from "@/components/admin/staff-availability-panel";
 import { isApiAuth } from "@/lib/auth/mode";
 import { agencyAddDays, agencyMondayOf, agencyTodayIso, formatAgencyCalendarDate } from "@workspace/time";
 
@@ -40,6 +41,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: { w
 
       {/* Services live in the API, so the list needs real sign-in and the capability they ride. */}
       {isApiAuth() && ctx.features.has("clients.authorizations") && <ServicesToSchedule today={agencyTodayIso()} />}
+
+      {isApiAuth() && <StaffAvailabilityPanel />}
 
       <DesktopWorkspace title="Schedule">
         <ScheduleBoard

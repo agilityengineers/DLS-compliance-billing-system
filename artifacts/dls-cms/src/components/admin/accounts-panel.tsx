@@ -69,7 +69,10 @@ export function AccountsPanel({ selfId }: { selfId: string }) {
               return (
                 <tr key={u.id} className={u.status === "Suspended" ? "opacity-60" : undefined}>
                   <td className="font-medium">{u.fullName}{isSelf && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}</td>
-                  <td className="text-plum-accent">{u.email}</td>
+                  <td className="text-plum-accent">
+                    {u.email}
+                    {u.username && <div className="text-xs text-muted-foreground">signs in as {u.username}</div>}
+                  </td>
                   <td>
                     <select
                       className="h-9 rounded-btn border border-border bg-card px-2 text-sm"
