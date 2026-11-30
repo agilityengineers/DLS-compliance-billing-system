@@ -115,7 +115,7 @@ export interface StaffCredential {
 
 export type ListStaffCredentialsParams = {
 /**
- * Narrow to one staff member
+ * Narrow to one staff member. An id outside the caller's organization narrows to an empty list.
  */
 staffId?: string;
 };

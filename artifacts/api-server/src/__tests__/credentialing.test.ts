@@ -4,7 +4,8 @@
 // End-to-end proof that the registry persists AND that it is not an open write
 // surface: the routes run behind the same session/role gate as the rest of the
 // API, so the suite signs in before it can read, and a non-Admin is refused
-// the toggles that stop claims.
+// the toggles that stop claims. Credential evidence is additionally scoped to
+// the caller's organization, proved here with two organizations side by side.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb, runMigrations, type DbHandle } from "@workspace/db";
@@ -27,6 +28,8 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
   let server: ReturnType<ReturnType<typeof createApp>["listen"]>;
   const config = loadConfig({ NODE_ENV: "test", SUPER_ADMIN_PASSWORD: "Setup-Owner-2026" });
 
+  let superCookie: string;
+  let orgId: string;
   let adminCookie: string;
   let schedulerCookie: string;
 
@@ -79,23 +82,26 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
       superLogin.cookie
     );
     expect(rotated.status).toBe(200);
-    const superCookie = rotated.cookie!;
+    superCookie = rotated.cookie!;
 
     const orgs = await api("GET", "/api/platform/organizations", undefined, superCookie);
-    const orgId = orgs.body.organizations[0].id;
+    orgId = orgs.body.organizations[0].id;
 
-    adminCookie = await createAndSignIn(superCookie, orgId, "registry.admin@durablelifeskills.com", "Reggie Admin", "Admin", "Registry-2026-ok");
-    schedulerCookie = await createAndSignIn(superCookie, orgId, "registry.sched@durablelifeskills.com", "Sam Scheduler", "Scheduler", "Schedule-2026-ok");
+    adminCookie = await createAndSignIn(orgId, "registry.admin@durablelifeskills.com", "Reggie Admin", "Admin", "Registry-2026-ok");
+    schedulerCookie = await createAndSignIn(orgId, "registry.sched@durablelifeskills.com", "Sam Scheduler", "Scheduler", "Schedule-2026-ok");
   });
 
-  /** Create an org account, then trade its temporary password for a session. */
-  async function createAndSignIn(
-    superCookie: string, orgId: string, email: string, fullName: string, role: string, newPassword: string
-  ): Promise<string> {
-    const created = await api("POST", "/api/platform/users", { orgId, email, fullName, role }, superCookie);
+  /** Create an account in an organization through the platform console. */
+  async function createAccount(
+    inOrgId: string, email: string, fullName: string, role: string
+  ): Promise<{ id: string; temporaryPassword: string }> {
+    const created = await api("POST", "/api/platform/users", { orgId: inOrgId, email, fullName, role }, superCookie);
     expect(created.status).toBe(201);
-    const temporaryPassword = created.body.temporaryPassword as string;
+    return { id: created.body.user.id as string, temporaryPassword: created.body.temporaryPassword as string };
+  }
 
+  /** Trade an account's temporary password for a session. */
+  async function signIn(email: string, temporaryPassword: string, newPassword: string): Promise<string> {
     const first = await api("POST", "/api/auth/login", { email, password: temporaryPassword });
     expect(first.status).toBe(200);
     const changed = await api("POST", "/api/auth/change-password", {
@@ -103,6 +109,14 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
     }, first.cookie);
     expect(changed.status).toBe(200);
     return changed.cookie ?? first.cookie!;
+  }
+
+  /** Create an org account, then trade its temporary password for a session. */
+  async function createAndSignIn(
+    inOrgId: string, email: string, fullName: string, role: string, newPassword: string
+  ): Promise<string> {
+    const { temporaryPassword } = await createAccount(inOrgId, email, fullName, role);
+    return signIn(email, temporaryPassword, newPassword);
   }
 
   afterAll(async () => {
@@ -231,22 +245,50 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
   });
 
   describe("GET /staff-credentials", () => {
-    const vega = "00000000-0000-4000-a000-000000000003";
-    const price = "00000000-0000-4000-a000-000000000004";
+    // A credential row has no organization of its own — it belongs to the
+    // organization of the account its staff_id names. So the staff here are
+    // real accounts, in two organizations, plus one row that names nobody.
+    let vega: string;       // Field_Staff, the first organization
+    let price: string;      // Field_Staff, the first organization
+    let okafor: string;     // Field_Staff, the other organization
+    let otherAdminCookie: string;
+    // The old demo staff id: no account behind it, so no organization.
+    const nobody = "00000000-0000-4000-a000-000000000003";
+
+    type Row = { staff_id: string; requirement_id: string; status: string; waive_reason: string | null };
+    const staffIds = (rows: Row[]) => [...new Set(rows.map((r) => r.staff_id))].sort();
 
     beforeAll(async () => {
+      vega = (await createAccount(orgId, "maria.vega@durablelifeskills.com", "Maria Vega", "Field_Staff")).id;
+      price = (await createAccount(orgId, "devon.price@durablelifeskills.com", "Devon Price", "Field_Staff")).id;
+
+      const other = await api("POST", "/api/platform/organizations", { name: "Other Agency" }, superCookie);
+      expect(other.status).toBe(201);
+      const otherOrgId = other.body.organization.id as string;
+      const otherAdmin = await createAccount(otherOrgId, "admin@other-agency.example", "Olive Admin", "Admin");
+      otherAdminCookie = await signIn("admin@other-agency.example", otherAdmin.temporaryPassword, "Other-Agency-2026-ok");
+      okafor = (await createAccount(otherOrgId, "ngozi.okafor@other-agency.example", "Ngozi Okafor", "Field_Staff")).id;
+
       await handle.pool.query(
-        `insert into staff_credentials (staff_id, requirement_id, status, completed_on)
-         values ($1, 'hipaa', 'verified', '2026-01-15'), ($2, 'hipaa', 'in_progress', null)
-         on conflict (staff_id, requirement_id) do nothing`,
-        [vega, price]
+        `insert into staff_credentials (staff_id, requirement_id, status, completed_on, expires_on, waived_by, waive_reason, waived_at)
+         values ($1, 'hipaa', 'verified', '2026-01-15', '2027-01-15', null, null, null),
+                ($2, 'hipaa', 'in_progress', null, null, null, null, null),
+                ($3, 'hipaa', 'verified', '2026-02-01', '2027-02-01', null, null, null),
+                ($3, 'cpr_first_aid', 'waived', null, null, $5, 'Other Agency waiver — recertifying next month', now()),
+                ($4, 'hipaa', 'verified', '2026-03-01', null, null, null, null)`,
+        [vega, price, okafor, nobody, otherAdmin.id]
       );
+    });
+
+    it("refuses an anonymous read", async () => {
+      const { status } = await api("GET", "/api/staff-credentials");
+      expect(status).toBe(401);
     });
 
     it("narrows to one staff member", async () => {
       const { status, body } = await api("GET", `/api/staff-credentials?staffId=${vega}`, undefined, adminCookie);
       expect(status).toBe(200);
-      const rows = body as { staff_id: string; status: string }[];
+      const rows = body as Row[];
       expect(rows).toHaveLength(1);
       expect(rows[0].staff_id).toBe(vega);
       expect(rows[0].status).toBe("verified");
@@ -258,6 +300,66 @@ describe.skipIf(!TEST_URL)("credentialing registry api", () => {
       expect(Object.keys(row).sort()).toEqual([
         "completed_on", "expires_on", "note", "requirement_id", "staff_id", "status", "waive_reason", "waived_by",
       ]);
+    });
+
+    describe("one organization cannot read another's", () => {
+      it("serves the whole roster of the caller's organization, and only that", async () => {
+        const { status, body } = await api("GET", "/api/staff-credentials", undefined, adminCookie);
+        expect(status).toBe(200);
+        expect(staffIds(body as Row[])).toEqual([vega, price].sort());
+        expect(body).toHaveLength(2);
+      });
+
+      it("serves the other organization its own rows, and only those", async () => {
+        const { status, body } = await api("GET", "/api/staff-credentials", undefined, otherAdminCookie);
+        expect(status).toBe(200);
+        expect(staffIds(body as Row[])).toEqual([okafor]);
+        expect((body as Row[]).map((r) => r.requirement_id).sort()).toEqual(["cpr_first_aid", "hipaa"]);
+      });
+
+      it("keeps the other organization's waiver reasons out of the response", async () => {
+        const { body } = await api("GET", "/api/staff-credentials", undefined, adminCookie);
+        expect(JSON.stringify(body)).not.toContain(okafor);
+        expect(JSON.stringify(body)).not.toContain("Other Agency waiver");
+      });
+
+      it("narrows to nothing when asked for another organization's staff member by id", async () => {
+        // In both directions: knowing the id is not a way in.
+        const fromFirst = await api("GET", `/api/staff-credentials?staffId=${okafor}`, undefined, adminCookie);
+        expect(fromFirst.status).toBe(200);
+        expect(fromFirst.body).toEqual([]);
+
+        const fromOther = await api("GET", `/api/staff-credentials?staffId=${vega}`, undefined, otherAdminCookie);
+        expect(fromOther.status).toBe(200);
+        expect(fromOther.body).toEqual([]);
+      });
+
+      it("scopes every member the same way, not just the Admin", async () => {
+        const { status, body } = await api("GET", "/api/staff-credentials", undefined, schedulerCookie);
+        expect(status).toBe(200);
+        expect(staffIds(body as Row[])).toEqual([vega, price].sort());
+      });
+
+      it("serves a row that names no account to nobody", async () => {
+        // The row exists — it is the scoping that hides it, not its absence.
+        const stored = await handle.pool.query(`select 1 from staff_credentials where staff_id = $1`, [nobody]);
+        expect(stored.rowCount).toBe(1);
+
+        for (const cookie of [adminCookie, otherAdminCookie, superCookie]) {
+          const all = await api("GET", "/api/staff-credentials", undefined, cookie);
+          expect(staffIds(all.body as Row[])).not.toContain(nobody);
+          const one = await api("GET", `/api/staff-credentials?staffId=${nobody}`, undefined, cookie);
+          expect(one.status).toBe(200);
+          expect(one.body).toEqual([]);
+        }
+      });
+
+      it("gives a provider account acting as itself no roster at all", async () => {
+        // No organization, so no rows — not every organization's rows.
+        const { status, body } = await api("GET", "/api/staff-credentials", undefined, superCookie);
+        expect(status).toBe(200);
+        expect(body).toEqual([]);
+      });
     });
   });
 });

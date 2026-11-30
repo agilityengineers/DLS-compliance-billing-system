@@ -370,7 +370,7 @@ export const getListStaffCredentialsUrl = (params?: ListStaffCredentialsParams,)
 }
 
 /**
- * Evidence rows. Absence of a row means the requirement has not been started — it never means the credential is held.
+ * Evidence rows for the staff of the caller's organization, and only that organization. Absence of a row means the requirement has not been started — it never means the credential is held.
  * @summary List recorded staff credentials
  */
 export const listStaffCredentials = async (params?: ListStaffCredentialsParams, options?: Parameters<typeof customFetch>[1]): Promise<StaffCredential[]> => {

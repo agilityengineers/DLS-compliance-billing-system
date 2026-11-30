@@ -94,13 +94,16 @@ paths:
       tags: [credentialing]
       summary: List recorded staff credentials
       description: >
-        Evidence rows. Absence of a row means the requirement has not been
+        Evidence rows for the staff of the caller's organization, and only
+        that organization. Absence of a row means the requirement has not been
         started — it never means the credential is held.
       parameters:
         - name: staffId
           in: query
           required: false
-          description: Narrow to one staff member
+          description: >-
+            Narrow to one staff member. An id outside the caller's organization
+            narrows to an empty list.
           schema:
             type: string
       responses:
