@@ -681,6 +681,113 @@ describe.skipIf(!TEST_URL)("client records", () => {
     });
   });
 
+  describe("services at intake and the scheduler's list", () => {
+    let serviceClientId: string;
+    let jobDevelopmentId: string;
+
+    it("saves the services the client starts with, with the record, and sets the weekly figures from them", async () => {
+      const created = await api(
+        "POST",
+        "/api/clients",
+        {
+          firstName: "Sol",
+          lastName: "Services",
+          servicePlanStart: "2026-01-01",
+          servicePlanEnd: "2026-12-31",
+          services: [
+            { service: "SCC", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 520, unitBasis: "hour", weeklyCapUnits: 10 },
+            { service: "NMT", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 104, unitBasis: "trip", weeklyCapUnits: 2 },
+            { service: "Job_Coaching", startDate: "2026-01-05", endDate: "2026-12-31", approvedUnits: 800, unitBasis: "unit", weeklyCapUnits: 16 },
+          ],
+        },
+        schedulerCookie
+      );
+      expect(created.status).toBe(201);
+      serviceClientId = created.body.client.id;
+      expect(created.body.services).toHaveLength(3);
+      // Ten hours of SCC, two trips, and sixteen 15-minute units (four hours) of job coaching a week.
+      expect(created.body.client).toMatchObject({
+        authorizedSccHoursPerWeek: 10,
+        authorizedNmtTripsPerWeek: 2,
+        authorizedJcHoursPerWeek: 4,
+        authorizedDhHoursPerWeek: 0,
+      });
+      const listed = await api("GET", `/api/clients/${serviceClientId}/authorizations`, undefined, adminCookie);
+      expect(listed.body.authorizations).toHaveLength(3);
+      expect(listed.body.authorizations.every((a: any) => a.scheduledAt === null && a.status === "active")).toBe(true);
+    });
+
+    it("refuses the whole intake when one service is wrong, and without the capability", async () => {
+      const backwards = await api(
+        "POST",
+        "/api/clients",
+        { firstName: "Half", lastName: "Planned", services: [{ service: "SCC", startDate: "2026-06-01", endDate: "2026-05-01", approvedUnits: 10 }] },
+        adminCookie
+      );
+      expect(backwards.status).toBe(400);
+      expect((await api("PUT", "/api/org/features/clients.authorizations", { roles: { Scheduler: false } }, adminCookie)).status).toBe(200);
+      try {
+        const refused = await api(
+          "POST",
+          "/api/clients",
+          { firstName: "Half", lastName: "Planned", services: [{ service: "SCC", startDate: "2026-01-01", endDate: "2026-12-31", approvedUnits: 10 }] },
+          schedulerCookie
+        );
+        expect(refused.status).toBe(403);
+        expect((await api("GET", "/api/clients/authorizations", undefined, schedulerCookie)).status).toBe(403);
+      } finally {
+        await api("PUT", "/api/org/features/clients.authorizations", { roles: { Scheduler: true } }, adminCookie);
+      }
+      const roster = await api("GET", "/api/clients", undefined, adminCookie);
+      expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Planned")).toBe(false);
+    });
+
+    it("adds job development in the middle of the plan year as a line of its own, without touching the weekly figures", async () => {
+      const added = await api(
+        "POST",
+        `/api/clients/${serviceClientId}/authorizations`,
+        { service: "Job_Development", startDate: "2026-08-03", endDate: "2026-12-31", approvedUnits: 40, unitBasis: "hour", weeklyCapUnits: 2 },
+        schedulerCookie
+      );
+      expect(added.status).toBe(201);
+      jobDevelopmentId = added.body.authorization.id;
+      expect(added.body.authorization).toMatchObject({ service: "Job_Development", startDate: "2026-08-03", scheduledAt: null });
+      const record = await api("GET", `/api/clients/${serviceClientId}`, undefined, adminCookie);
+      expect(record.body.client).toMatchObject({ authorizedSccHoursPerWeek: 10, authorizedJcHoursPerWeek: 4 });
+    });
+
+    it("lists every client's services with whose they are, inside one organization", async () => {
+      const all = await api("GET", "/api/clients/authorizations", undefined, schedulerCookie);
+      expect(all.status).toBe(200);
+      const mine = all.body.authorizations.filter((a: any) => a.clientId === serviceClientId);
+      expect(mine).toHaveLength(4);
+      expect(mine.find((a: any) => a.id === jobDevelopmentId)).toMatchObject({ clientName: "Sol Services", clientStatus: "Active", clientSampleKey: null });
+      const elsewhere = await api("GET", "/api/clients/authorizations", undefined, otherAdminCookie);
+      expect(elsewhere.status).toBe(200);
+      expect(elsewhere.body.authorizations).toHaveLength(0);
+    });
+
+    it("keeps a service on the list until someone marks it scheduled, and audits who did", async () => {
+      const marked = await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: true }, schedulerCookie);
+      expect(marked.status).toBe(200);
+      expect(marked.body.authorization.scheduledAt).toEqual(expect.any(String));
+      const all = await api("GET", "/api/clients/authorizations", undefined, adminCookie);
+      const waiting = all.body.authorizations.filter((a: any) => a.clientId === serviceClientId && a.scheduledAt === null);
+      expect(waiting.map((a: any) => a.service).sort()).toEqual(["Job_Coaching", "NMT", "SCC"]);
+
+      const undone = await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: false }, adminCookie);
+      expect(undone.body.authorization.scheduledAt).toBeNull();
+
+      expect((await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, { scheduled: true }, otherAdminCookie)).status).toBe(404);
+      expect((await api("PUT", `/api/clients/${serviceClientId}/authorizations/${jobDevelopmentId}/scheduled`, {}, adminCookie)).status).toBe(400);
+
+      const audit = await api("GET", "/api/org/audit?limit=10", undefined, adminCookie);
+      const actions = audit.body.entries.map((e: any) => e.action);
+      expect(actions).toContain("client.service_scheduled");
+      expect(actions).toContain("client.service_unscheduled");
+    });
+  });
+
   describe("files on record", () => {
     let fileId: string;
     const pdf = new TextEncoder().encode("%PDF-1.4\n% a tiny test document\n");

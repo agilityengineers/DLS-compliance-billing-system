@@ -16,6 +16,8 @@ import "server-only";
 
 import { listNotes, type NoteWithContext, listEvvLogs } from "@/lib/data/repo-field";
 import { listClients, listPhysicianOrders, listUsers, listVisits } from "@/lib/data/repo-core";
+import { listServiceLines } from "@/lib/data/clients-api";
+import { weeklyCapUnitsFromServices } from "@/lib/billing/weekly-cap";
 import { getFeeSchedule, listReliasCompletions, listReliasCourses } from "@/lib/data/repo-business";
 import { listRequirements, listStaffCredentials } from "@/lib/data/repo-credentialing";
 import { evaluateAndSummarize } from "@workspace/credentialing";
@@ -58,7 +60,7 @@ export async function evaluateUnbilledNotes(opts: { from?: string; to?: string }
   const windowFrom = sundayOf(dates[0]);
   const windowTo = addDaysIso(sundayOf(dates[dates.length - 1]), 6);
 
-  const [allNotes, users, clients, visits, orders, fees, courses, completions, requirements, credentials] = await Promise.all([
+  const [allNotes, users, clients, visits, orders, fees, courses, completions, requirements, credentials, serviceLines] = await Promise.all([
     listNotes({ from: windowFrom, to: windowTo, limit: null }),
     listUsers(),
     listClients(undefined, { limit: null }),
@@ -69,7 +71,11 @@ export async function evaluateUnbilledNotes(opts: { from?: string; to?: string }
     listReliasCourses(),
     listReliasCompletions(),
     listRequirements(),
-    listStaffCredentials()
+    listStaffCredentials(),
+    // The services on each client's plan. One that covers the date of service
+    // and carries a weekly amount governs the weekly check below; the weekly
+    // figure on the client record is the fallback when none does.
+    listServiceLines()
   ]);
 
   const userById = new Map(users.map((u) => [u.id, u]));
@@ -118,8 +124,10 @@ export async function evaluateUnbilledNotes(opts: { from?: string; to?: string }
       // 3. Weekly authorization — PER SERVICE TYPE, local Sun–Sat week
       const visitType = (note.visit_type ?? "SCC") as VisitType;
       if (client) {
-        const cap = Number(client[AUTH_FIELD[visitType]] ?? 0);
-        if (cap > 0) {
+        const fromService = weeklyCapUnitsFromServices(serviceLines, client.id, visitType, note.date);
+        const capUnits = fromService ?? Math.round(Number(client[AUTH_FIELD[visitType]] ?? 0) * 4);
+        if (capUnits > 0) {
+          const cap = capUnits / 4;
           const weekStart = sundayOf(note.date);
           const weekEnd = addDaysIso(weekStart, 6);
           const weekUnits = allNotes
@@ -131,7 +139,6 @@ export async function evaluateUnbilledNotes(opts: { from?: string; to?: string }
                 !n.cancellation_reason
             )
             .reduce((s, n) => s + (n.calculated_billing_units ?? 0), 0);
-          const capUnits = Math.round(cap * 4);
           if (weekUnits > capUnits) {
             blockers.push(
               `Cumulative ${visitType.replace(/_/g, " ")} units this week (${weekUnits}) exceed authorization (${capUnits} units = ${cap} hrs/wk).`

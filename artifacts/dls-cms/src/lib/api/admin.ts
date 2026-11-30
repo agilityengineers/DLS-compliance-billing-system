@@ -622,10 +622,11 @@ export const CLIENT_CONTACT_KIND_LABELS: Record<ClientContactKind, string> = {
 export const CARE_TEAM_CONTACT_KINDS: readonly ClientContactKind[] = ["case_manager", "external_provider"];
 export type PolicyType = "primary" | "secondary" | "tertiary";
 export type PolicyStatus = "active" | "inactive";
-export type AuthorizationService = "SCC" | "Job_Coaching" | "Day_Habilitation" | "Early_Intervention" | "NMT" | "Other";
+export type AuthorizationService = "SCC" | "Job_Coaching" | "Job_Development" | "Day_Habilitation" | "Early_Intervention" | "NMT" | "Other";
 export const AUTHORIZATION_SERVICE_LABELS: Record<AuthorizationService, string> = {
   SCC: "SCC",
   Job_Coaching: "Job Coaching",
+  Job_Development: "Job Development",
   Day_Habilitation: "Day Habilitation",
   Early_Intervention: "Early Intervention",
   NMT: "Transportation (NMT)",
@@ -810,6 +811,8 @@ export interface ClientCreateInput extends ClientFieldsInput {
   sampleKey?: string;
   /** The care team intake already knows; saved with the record (needs clients.contacts). */
   contacts?: ClientContactInput[];
+  /** The services the client starts with; saved with the record (needs clients.authorizations). */
+  services?: ClientAuthorizationInput[];
 }
 
 /** What intake adds to the basic record: the guardian, the rep payee and the care team. */
@@ -819,7 +822,7 @@ export type ClientIntakeExtras = Pick<
   | "guardianAddress1" | "guardianAddress2" | "guardianCity" | "guardianState" | "guardianZip"
   | "repPayeeStatus" | "repPayeeName" | "repPayeeNumber" | "repPayeePhone" | "repPayeeEmail"
   | "repPayeeAddress1" | "repPayeeAddress2" | "repPayeeCity" | "repPayeeState" | "repPayeeZip"
-  | "contacts"
+  | "contacts" | "services"
 >;
 
 export interface ClientPatchInput extends ClientFieldsInput {
@@ -923,8 +926,18 @@ export interface ClientAuthorization {
   permitOverBudget: boolean;
   excludeFromSubmission: boolean;
   notes: string | null;
+  /** When the scheduler confirmed the service is on the schedule; null while it is still to be scheduled. */
+  scheduledAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A service as the roster-wide list returns it: with whose it is. */
+export interface ClientServiceLine extends ClientAuthorization {
+  clientName: string;
+  clientStatus: ClientStatus;
+  /** Set when the client is a practice record. */
+  clientSampleKey: string | null;
 }
 
 export interface ClientAuthorizationInput {
@@ -1013,6 +1026,11 @@ export const clientsApi = {
     update: (clientId: string, id: string, patch: Partial<ClientAuthorizationInput>) =>
       apiFetch<{ authorization: ClientAuthorization }>(`/clients/${clientId}/authorizations/${id}`, { method: "PATCH", json: patch }),
     remove: (clientId: string, id: string) => apiFetch<{ ok: true }>(`/clients/${clientId}/authorizations/${id}`, { method: "DELETE" }),
+    /** Every client's services, for the scheduler's "to schedule" list. */
+    listAll: () => apiFetch<{ authorizations: ClientServiceLine[] }>("/clients/authorizations"),
+    /** Say a service is on the schedule (or, with false, that it is not after all). */
+    setScheduled: (clientId: string, id: string, scheduled: boolean) =>
+      apiFetch<{ authorization: ClientAuthorization }>(`/clients/${clientId}/authorizations/${id}/scheduled`, { method: "PUT", json: { scheduled } }),
   },
 
   files: {
@@ -1084,10 +1102,11 @@ export type PayerKind = "medicaid" | "dvr" | "private" | "other";
 export const PAYER_KIND_LABELS: Record<PayerKind, string> = { medicaid: "Medicaid", dvr: "DVR", private: "Private pay", other: "Other" };
 export type ClaimFilingCode = "MC" | "CI" | "OF" | "11";
 export const CLAIM_FILING_LABELS: Record<ClaimFilingCode, string> = { MC: "MC — Medicaid", CI: "CI — Commercial insurance", OF: "OF — Other federal program", "11": "11 — Other non-federal program" };
-export type BillingService = "SCC" | "Job_Coaching" | "Day_Habilitation" | "Early_Intervention" | "NMT" | "Other";
+export type BillingService = "SCC" | "Job_Coaching" | "Job_Development" | "Day_Habilitation" | "Early_Intervention" | "NMT" | "Other";
 export const BILLING_SERVICE_LABELS: Record<BillingService, string> = {
   SCC: "SCC",
   Job_Coaching: "Job Coaching",
+  Job_Development: "Job Development",
   Day_Habilitation: "Day Habilitation",
   Early_Intervention: "Early Intervention",
   NMT: "Transportation (NMT)",

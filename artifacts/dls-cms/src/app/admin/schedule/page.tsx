@@ -6,6 +6,8 @@ import { listClients, listFieldStaff, listPhysicianOrders, listVisits } from "@/
 import { ScheduleBoard } from "@/components/admin/schedule-board";
 import { GenerateRecurringButton } from "@/components/admin/generate-recurring-button";
 import { DesktopWorkspace } from "@/components/admin/desktop-workspace";
+import { ServicesToSchedule } from "@/components/admin/services-to-schedule";
+import { isApiAuth } from "@/lib/auth/mode";
 import { agencyAddDays, agencyMondayOf, agencyTodayIso, formatAgencyCalendarDate } from "@workspace/time";
 
 export default async function SchedulePage({ searchParams }: { searchParams: { week?: string } }) {
@@ -35,6 +37,9 @@ export default async function SchedulePage({ searchParams }: { searchParams: { w
         </div>
         {ctx.features.has("schedule.recurring") && <GenerateRecurringButton weekMonday={weekMonday} />}
       </div>
+
+      {/* Services live in the API, so the list needs real sign-in and the capability they ride. */}
+      {isApiAuth() && ctx.features.has("clients.authorizations") && <ServicesToSchedule today={agencyTodayIso()} />}
 
       <DesktopWorkspace title="Schedule">
         <ScheduleBoard

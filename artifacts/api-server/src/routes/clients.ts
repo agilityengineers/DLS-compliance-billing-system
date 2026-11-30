@@ -178,6 +178,12 @@ const ClientBody = ClientFields.extend({
    * half-saved. Needs clients.contacts, like adding them afterwards does.
    */
   contacts: z.array(z.lazy(() => ContactBody)).max(INTAKE_LIST_MAX).optional(),
+  /**
+   * The services the client is starting with, each with its start date and
+   * hours or units. Saved as authorization records in the same transaction;
+   * needs clients.authorizations, like adding one afterwards does.
+   */
+  services: z.array(z.lazy(() => AuthorizationBody)).max(INTAKE_LIST_MAX).optional(),
 });
 
 const ClientPatch = ClientFields.extend({
@@ -493,6 +499,7 @@ export function toAuthorizationJson(r: ClientAuthorizationRow) {
     permitOverBudget: r.permitOverBudget,
     excludeFromSubmission: r.excludeFromSubmission,
     notes: r.notes,
+    scheduledAt: r.scheduledAt ? r.scheduledAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -694,6 +701,56 @@ function contactValues(body: z.infer<typeof ContactBody>) {
   };
 }
 
+/** The column values for a new authorization (a service on the client's plan), from the validated body. */
+function authorizationValues(body: z.infer<typeof AuthorizationBody>) {
+  if (body.endDate < body.startDate) throw badRequest("The end date must not be before the start date.");
+  return {
+    authNumber: blankToNull(body.authNumber),
+    payerName: blankToNull(body.payerName),
+    service: body.service,
+    billingCode: blankToNull(body.billingCode)?.toUpperCase() ?? null,
+    startDate: body.startDate,
+    endDate: body.endDate,
+    approvedUnits: body.approvedUnits,
+    unitBasis: body.unitBasis ?? "unit",
+    weeklyCapUnits: body.weeklyCapUnits ?? null,
+    ratePerUnit: body.ratePerUnit ?? null,
+    status: body.status ?? "active",
+    permitOverBudget: body.permitOverBudget ?? false,
+    excludeFromSubmission: body.excludeFromSubmission ?? false,
+    notes: blankToNull(body.notes),
+  };
+}
+
+/**
+ * The weekly figures on the client row that the services named at intake
+ * imply: a service with a weekly cap sets its column, in hours (four
+ * 15-minute units to the hour) or, for transportation, in trips. Later
+ * services do not touch these columns — claim readiness reads the
+ * authorization that covers the date of service — but the roster and the
+ * field app still show them, so a new record should not start at zero.
+ */
+export function weeklyFiguresFrom(services: z.infer<typeof AuthorizationBody>[]) {
+  const column = {
+    SCC: "authorizedSccHoursPerWeek",
+    Job_Coaching: "authorizedJcHoursPerWeek",
+    Day_Habilitation: "authorizedDhHoursPerWeek",
+    Early_Intervention: "authorizedEiHoursPerWeek",
+  } as const;
+  const figures: Partial<Record<(typeof column)[keyof typeof column] | "authorizedNmtTripsPerWeek", number>> = {};
+  for (const s of services) {
+    if (s.status === "void" || s.weeklyCapUnits === null || s.weeklyCapUnits === undefined) continue;
+    const basis = s.unitBasis ?? "unit";
+    if (s.service === "NMT") {
+      if (basis === "trip") figures.authorizedNmtTripsPerWeek = Math.min(100, Math.round(s.weeklyCapUnits));
+    } else if (s.service in column && (basis === "hour" || basis === "unit")) {
+      const hours = basis === "hour" ? s.weeklyCapUnits : s.weeklyCapUnits / 4;
+      figures[column[s.service as keyof typeof column]] = Math.min(168, hours);
+    }
+  }
+  return figures;
+}
+
 /** Drop the keys a PATCH did not mention so the update touches only what was sent. */
 function definedOnly<T extends Record<string, unknown>>(values: T): Partial<T> {
   return Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -801,6 +858,33 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     res.json({ clients: rows.map((row) => visibleClient(row, requireAuthContext(res))) });
   });
 
+  // Every client's services in one read: the scheduler's "to schedule" list
+  // and claim readiness both need them across the roster. Registered ahead of
+  // /clients/:id so "authorizations" is never taken for a client id.
+  router.get("/clients/authorizations", authorizationsOn, async (_req, res) => {
+    const orgId = requireOrgId(res);
+    const rows = await db
+      .select({
+        authorization: clientAuthorizationsTable,
+        firstName: clientsTable.firstName,
+        lastName: clientsTable.lastName,
+        clientStatus: clientsTable.status,
+        sampleKey: clientsTable.sampleKey,
+      })
+      .from(clientAuthorizationsTable)
+      .innerJoin(clientsTable, eq(clientsTable.id, clientAuthorizationsTable.clientId))
+      .where(eq(clientAuthorizationsTable.orgId, orgId))
+      .orderBy(asc(clientAuthorizationsTable.startDate), asc(clientsTable.lastName), asc(clientsTable.firstName));
+    res.json({
+      authorizations: rows.map((r) => ({
+        ...toAuthorizationJson(r.authorization),
+        clientName: `${r.firstName} ${r.lastName}`,
+        clientStatus: r.clientStatus,
+        clientSampleKey: r.sampleKey,
+      })),
+    });
+  });
+
   router.get("/clients/:id", async (req, res) => {
     const orgId = requireOrgId(res);
     const row = await loadClient(db, orgId, String(req.params.id));
@@ -817,6 +901,11 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     if (intakeContacts.length > 0 && !auth.effectiveKeys.has("clients.contacts")) {
       throw forbidden("Adding the care team at intake requires clients.contacts access.");
     }
+    const intakeServices = body.services ?? [];
+    if (intakeServices.length > 0 && !auth.effectiveKeys.has("clients.authorizations")) {
+      throw forbidden("Adding services at intake requires clients.authorizations access.");
+    }
+    const serviceRows = intakeServices.map(authorizationValues);
 
     // A practice client is copied at most once per organization: asking again
     // (a second tab, a double click) hands back the copy that already exists.
@@ -837,6 +926,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     interface Conversion {
       client: ClientRow;
       contacts: ClientContactRow[];
+      services: ClientAuthorizationRow[];
       lead: LeadRow | null;
       fromStage: LeadStageRow | undefined;
       wonStage: LeadStageRow | undefined;
@@ -874,6 +964,12 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
             firstName: body.firstName,
             lastName: body.lastName,
             ...values,
+            // A weekly figure typed on the form wins; otherwise the services say it.
+            ...definedOnly(
+              Object.fromEntries(
+                Object.entries(weeklyFiguresFrom(intakeServices)).filter(([key]) => body[key as keyof typeof body] === undefined)
+              )
+            ),
             activeDiagnoses: values.activeDiagnoses ?? [],
             createdByUserId: auth.realUser.id,
             sourceLeadId: lead?.id ?? null,
@@ -905,7 +1001,14 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
                 .values(intakeContacts.map((c) => ({ orgId, clientId: created!.id, ...contactValues(c) })))
                 .returning()
             : [];
-        return { client: created!, contacts, lead, fromStage, wonStage };
+        const services =
+          serviceRows.length > 0
+            ? await tx
+                .insert(clientAuthorizationsTable)
+                .values(serviceRows.map((r) => ({ orgId, clientId: created!.id, ...r })))
+                .returning()
+            : [];
+        return { client: created!, contacts, services, lead, fromStage, wonStage };
       });
     } catch (e) {
       const violated = uniqueViolationOf(e);
@@ -920,7 +1023,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       if (violated !== null) throw conflict("MEDICAID_ID_TAKEN", "A client with that Medicaid ID already exists.");
       throw e;
     }
-    const { client, contacts, lead, fromStage, wonStage } = outcome;
+    const { client, contacts, services, lead, fromStage, wonStage } = outcome;
 
     const actor = actorFor(req, auth, orgId);
     await recordAudit(db, {
@@ -939,6 +1042,15 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
         details: { contactId: contact.id, kind: contact.kind, atIntake: true },
       });
     }
+    for (const service of services) {
+      await recordAudit(db, {
+        ...actor,
+        action: "client.authorization_added",
+        targetType: "client",
+        targetId: client.id,
+        details: { authorizationId: service.id, service: service.service, atIntake: true },
+      });
+    }
     if (lead && wonStage) {
       await recordAudit(db, {
         ...actor,
@@ -952,6 +1064,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       client: visibleClient(client, auth),
       convertedLeadId: lead?.id ?? null,
       contacts: contacts.map(toContactJson),
+      services: services.map(toAuthorizationJson),
     });
   });
 
@@ -1171,30 +1284,36 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const orgId = requireOrgId(res);
     const client = await loadClient(db, orgId, String(req.params.id));
     const body = AuthorizationBody.parse(req.body);
-    if (body.endDate < body.startDate) throw badRequest("The end date must not be before the start date.");
     const [row] = await db
       .insert(clientAuthorizationsTable)
-      .values({
-        orgId,
-        clientId: client.id,
-        authNumber: blankToNull(body.authNumber),
-        payerName: blankToNull(body.payerName),
-        service: body.service,
-        billingCode: blankToNull(body.billingCode)?.toUpperCase() ?? null,
-        startDate: body.startDate,
-        endDate: body.endDate,
-        approvedUnits: body.approvedUnits,
-        unitBasis: body.unitBasis ?? "unit",
-        weeklyCapUnits: body.weeklyCapUnits ?? null,
-        ratePerUnit: body.ratePerUnit ?? null,
-        status: body.status ?? "active",
-        permitOverBudget: body.permitOverBudget ?? false,
-        excludeFromSubmission: body.excludeFromSubmission ?? false,
-        notes: blankToNull(body.notes),
-      })
+      .values({ orgId, clientId: client.id, ...authorizationValues(body) })
       .returning();
     await recordAudit(db, { ...actorFor(req, auth, orgId), action: "client.authorization_added", targetType: "client", targetId: client.id, details: { authorizationId: row!.id, service: body.service } });
     res.status(201).json({ authorization: toAuthorizationJson(row!) });
+  });
+
+  // The scheduler's acknowledgement that a service is on the schedule (or,
+  // with scheduled: false, that it is not after all). Until then the service
+  // stays on the "to schedule" list.
+  router.put("/clients/:id/authorizations/:authorizationId/scheduled", authorizationsOn, async (req, res) => {
+    const auth = requireAuthContext(res);
+    const orgId = requireOrgId(res);
+    const client = await loadClient(db, orgId, String(req.params.id));
+    const { scheduled } = z.object({ scheduled: z.boolean() }).parse(req.body);
+    const [row] = await db
+      .update(clientAuthorizationsTable)
+      .set({ scheduledAt: scheduled ? new Date() : null, scheduledByUserId: scheduled ? auth.realUser.id : null, updatedAt: new Date() })
+      .where(and(eq(clientAuthorizationsTable.clientId, client.id), eq(clientAuthorizationsTable.id, String(req.params.authorizationId))))
+      .returning();
+    if (!row) throw notFound("Authorization not found.");
+    await recordAudit(db, {
+      ...actorFor(req, auth, orgId),
+      action: scheduled ? "client.service_scheduled" : "client.service_unscheduled",
+      targetType: "client",
+      targetId: client.id,
+      details: { authorizationId: row.id, service: row.service },
+    });
+    res.json({ authorization: toAuthorizationJson(row) });
   });
 
   router.patch("/clients/:id/authorizations/:authorizationId", authorizationsOn, async (req, res) => {

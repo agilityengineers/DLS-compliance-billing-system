@@ -10,9 +10,11 @@
 //                              external providers, with the date each began
 //   client_insurance_policies  primary / secondary coverage with the member
 //                              and group numbers a claim needs
-//   client_authorizations      prior authorizations as records of their own:
-//                              number, payer, service, period, approved units
-//                              and the weekly cap billing enforces
+//   client_authorizations      the services on the client's plan, as records of
+//                              their own: service, start and end, approved
+//                              units and the weekly cap billing enforces, the
+//                              payer's number when there is one, and whether
+//                              the service has been put on the schedule yet
 //   client_files               the paperwork on file for the client, by
 //                              category, with the dates it covers, stored in
 //                              the database so nothing depends on a bucket
@@ -84,8 +86,20 @@ export type PolicyType = (typeof POLICY_TYPES)[number];
 export const POLICY_STATUSES = ["active", "inactive"] as const;
 export type PolicyStatus = (typeof POLICY_STATUSES)[number];
 
-/** The services DLS bills, plus transportation (counted in trips) and a catch-all. */
-export const AUTHORIZATION_SERVICES = ["SCC", "Job_Coaching", "Day_Habilitation", "Early_Intervention", "NMT", "Other"] as const;
+/**
+ * The services DLS provides, plus transportation (counted in trips) and a
+ * catch-all. Job development (finding the job) is a line of its own, separate
+ * from job coaching (supporting the client in it).
+ */
+export const AUTHORIZATION_SERVICES = [
+  "SCC",
+  "Job_Coaching",
+  "Job_Development",
+  "Day_Habilitation",
+  "Early_Intervention",
+  "NMT",
+  "Other",
+] as const;
 export type AuthorizationService = (typeof AUTHORIZATION_SERVICES)[number];
 
 /** What one approved unit is: a 15-minute unit, an hour, a trip, or a dollar. */
@@ -395,6 +409,14 @@ export const clientAuthorizationsTable = pgTable(
     /** Keep services under this authorization out of claim submissions (private pay, pending appeal). */
     excludeFromSubmission: boolean("exclude_from_submission").notNull().default(false),
     notes: text("notes"),
+    /**
+     * When the scheduler confirmed this service is on the schedule, and who
+     * did. Null means "still to be scheduled": a service added to a client —
+     * at intake or in the middle of the plan year — stays on the scheduler's
+     * list until someone says it has been dealt with.
+     */
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    scheduledByUserId: uuid("scheduled_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [
@@ -402,7 +424,7 @@ export const clientAuthorizationsTable = pgTable(
     index("idx_client_authorizations_org_end").on(t.orgId, t.endDate),
     check(
       "client_authorizations_service_check",
-      sql`${t.service} in ('SCC', 'Job_Coaching', 'Day_Habilitation', 'Early_Intervention', 'NMT', 'Other')`
+      sql`${t.service} in ('SCC', 'Job_Coaching', 'Job_Development', 'Day_Habilitation', 'Early_Intervention', 'NMT', 'Other')`
     ),
     check("client_authorizations_basis_check", sql`${t.unitBasis} in ('unit', 'hour', 'trip', 'dollar')`),
     check("client_authorizations_status_check", sql`${t.status} in ('active', 'pending', 'void')`),

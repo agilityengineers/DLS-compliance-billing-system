@@ -4,7 +4,9 @@
 // Intake asks the two questions every chart needs answered — does the client
 // have a guardian, and a rep payee — and, on a yes, who that is. It also takes
 // the care team: the case manager and the other agencies serving the client,
-// as many as there are. All of it is saved with the record in one write.
+// as many as there are — and the services the client is starting with, each
+// with its start date and hours or units. All of it is saved with the record
+// in one write.
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +15,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { CARE_TEAM_CONTACT_KINDS, CLIENT_CONTACT_KIND_LABELS, clientsApi, type ClientContactInput } from "@/lib/api/admin";
+import {
+  AUTHORIZATION_SERVICE_LABELS,
+  CARE_TEAM_CONTACT_KINDS,
+  CLIENT_CONTACT_KIND_LABELS,
+  clientsApi,
+  type ClientAuthorizationInput,
+  type ClientContactInput,
+} from "@/lib/api/admin";
+import { ServiceForm, emptyService, serviceAmount } from "@/components/admin/clients/client-authorizations-tab";
+import { formatDate } from "@/components/admin/clients/format";
 import { errorMessage } from "@/lib/api/client";
 import { PHOTO_ACCEPT, PhotoFrame, photoProblem } from "@/components/admin/clients/client-photo";
 import { DiagnosisEntry, type DiagnosisDraft, type DiagnosisEntryHandle } from "@/components/admin/clients/diagnosis-entry";
@@ -49,6 +60,8 @@ export function NewClientForm({
   photoEnabled = false,
   detailsEnabled = false,
   careTeamEnabled = false,
+  servicesEnabled = false,
+  today = "",
 }: {
   prefill?: IntakePrefill;
   photoEnabled?: boolean;
@@ -56,6 +69,10 @@ export function NewClientForm({
   detailsEnabled?: boolean;
   /** The care team rides clients.contacts. */
   careTeamEnabled?: boolean;
+  /** The services ride clients.authorizations; without it intake asks for the weekly figures instead. */
+  servicesEnabled?: boolean;
+  /** The agency's today (YYYY-MM-DD), the default start date for a service. */
+  today?: string;
 } = {}) {
   const router = useRouter();
   const [form, setForm] = useState({
@@ -74,6 +91,9 @@ export function NewClientForm({
   /** Which team member's form is open: a new one, an existing one by position, or none. */
   const [teamEditing, setTeamEditing] = useState<"new" | number | null>(null);
   const [teamFormKey, setTeamFormKey] = useState(0);
+  const [services, setServices] = useState<ClientAuthorizationInput[]>([]);
+  const [serviceEditing, setServiceEditing] = useState<"new" | number | null>(null);
+  const [serviceFormKey, setServiceFormKey] = useState(0);
   const [diagnoses, setDiagnoses] = useState<Dx[]>([]);
   const dxEntry = useRef<DiagnosisEntryHandle>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +138,10 @@ export function NewClientForm({
       setError("A care team member is still being typed in. Add them to the team or cancel before creating the client.");
       return;
     }
+    if (serviceEditing !== null) {
+      setError("A service is still being typed in. Add it or cancel before creating the client.");
+      return;
+    }
     setSaving(true);
     // Only what was answered is sent: a "No" is recorded as such, and the
     // details of a guardian or payee go only with a "Yes".
@@ -126,6 +150,7 @@ export function NewClientForm({
           ...(hasGuardian(guardian.guardianshipStatus) === "yes" ? guardian : { guardianshipStatus: guardian.guardianshipStatus }),
           ...(hasRepPayee(repPayee.repPayeeStatus) === "yes" ? repPayee : { repPayeeStatus: repPayee.repPayeeStatus }),
           ...(careTeamEnabled && team.length > 0 ? { contacts: team } : {}),
+          ...(servicesEnabled && services.length > 0 ? { services } : {}),
         }
       : undefined;
     const res = await createClientRecord({ ...form, active_diagnoses: allDiagnoses, source_lead_id: prefill?.lead_id, extras });
@@ -226,8 +251,12 @@ export function NewClientForm({
           <div />
           <div className="space-y-1.5"><Label>Service plan start</Label><Input type="date" value={form.service_plan_start} onChange={set("service_plan_start")} /></div>
           <div className="space-y-1.5"><Label>Service plan end</Label><Input type="date" value={form.service_plan_end} onChange={set("service_plan_end")} /></div>
-          <div className="space-y-1.5"><Label>Authorized SCC hrs/week</Label><Input type="number" min={0} step={0.25} value={form.authorized_scc_hours_per_week} onChange={set("authorized_scc_hours_per_week")} /></div>
-          <div className="space-y-1.5"><Label>Authorized NMT trips/week</Label><Input type="number" min={0} value={form.authorized_nmt_trips_per_week} onChange={set("authorized_nmt_trips_per_week")} /></div>
+          {!servicesEnabled && (
+            <>
+              <div className="space-y-1.5"><Label>Authorized SCC hrs/week</Label><Input type="number" min={0} step={0.25} value={form.authorized_scc_hours_per_week} onChange={set("authorized_scc_hours_per_week")} /></div>
+              <div className="space-y-1.5"><Label>Authorized NMT trips/week</Label><Input type="number" min={0} value={form.authorized_nmt_trips_per_week} onChange={set("authorized_nmt_trips_per_week")} /></div>
+            </>
+          )}
           <div className="space-y-1.5"><Label>Case manager</Label><Input value={form.case_manager_name} onChange={set("case_manager_name")} /></div>
           <div className="space-y-1.5"><Label>Case Management Agency (CCB)</Label><Input value={form.ccb_name} onChange={set("ccb_name")} /></div>
           <div className="space-y-1.5"><Label>CCB phone</Label><Input type="tel" value={form.ccb_phone} onChange={set("ccb_phone")} /></div>
@@ -272,6 +301,90 @@ export function NewClientForm({
               )}
             </fieldset>
           </>
+        )}
+
+        {servicesEnabled && (
+          <fieldset className="space-y-3 rounded-lg border border-border p-4">
+            <legend className="px-1 text-sm font-medium">
+              Services <Badge variant="muted">{services.length}</Badge>
+            </legend>
+            <p className="text-sm text-muted-foreground">
+              What {form.first_name.trim() || "the client"} is starting with — SCC, transportation, job development and so on — each with the date it
+              starts and the hours or units approved. A service that joins the plan later is added from the client&apos;s record.
+            </p>
+            {serviceEditing === null && (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => { setServiceFormKey((k) => k + 1); setServiceEditing("new"); }}>
+                  Add service
+                </Button>
+              </div>
+            )}
+            {serviceEditing === "new" && (
+              <ServiceForm
+                key={`new-${serviceFormKey}`}
+                nested
+                simple
+                idPrefix="intake-service"
+                submitLabel="Add service"
+                initial={{
+                  ...emptyService(form.service_plan_start || form.admission_date || today),
+                  endDate: form.service_plan_end,
+                }}
+                busy={false}
+                onCancel={() => setServiceEditing(null)}
+                onSubmit={(service) => {
+                  setServices((list) => [...list, service]);
+                  setServiceEditing(null);
+                }}
+              />
+            )}
+            <ul className="divide-y divide-border rounded-md border border-border text-sm">
+              {services.map((s, i) =>
+                serviceEditing === i ? (
+                  <li key={i} className="p-2">
+                    <ServiceForm
+                      nested
+                      simple
+                      idPrefix="intake-service"
+                      submitLabel="Save service"
+                      initial={s}
+                      busy={false}
+                      onCancel={() => setServiceEditing(null)}
+                      onSubmit={(service) => {
+                        setServices((list) => list.map((x, j) => (j === i ? service : x)));
+                        setServiceEditing(null);
+                      }}
+                    />
+                  </li>
+                ) : (
+                  <li key={i} className="flex flex-wrap items-start justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-medium">{AUTHORIZATION_SERVICE_LABELS[s.service]}</div>
+                      <div className="flex flex-wrap gap-x-4 text-muted-foreground">
+                        <span>Starts {formatDate(s.startDate)} · ends {formatDate(s.endDate)}</span>
+                        <span>{serviceAmount(s)}</span>
+                        {s.authNumber && <span>Auth {s.authNumber}</span>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <Button type="button" size="sm" variant="ghost" disabled={serviceEditing !== null} onClick={() => setServiceEditing(i)}>Edit</Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={serviceEditing !== null}
+                        aria-label={`Remove ${AUTHORIZATION_SERVICE_LABELS[s.service]}`}
+                        onClick={() => setServices((list) => list.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                )
+              )}
+              {services.length === 0 && serviceEditing === null && <li className="px-3 py-3 text-muted-foreground">No services added yet.</li>}
+            </ul>
+          </fieldset>
         )}
 
         {careTeamEnabled && (

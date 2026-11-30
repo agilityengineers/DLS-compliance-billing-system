@@ -26,7 +26,7 @@ export const CLAIM_FILING_CODES = ["MC", "CI", "OF", "11"] as const;
 export type ClaimFilingCode = (typeof CLAIM_FILING_CODES)[number];
 
 /** The services DLS bills, plus transportation and a catch-all; the same list the authorizations use. */
-export const BILLING_SERVICES = ["SCC", "Job_Coaching", "Day_Habilitation", "Early_Intervention", "NMT", "Other"] as const;
+export const BILLING_SERVICES = ["SCC", "Job_Coaching", "Job_Development", "Day_Habilitation", "Early_Intervention", "NMT", "Other"] as const;
 export type BillingService = (typeof BILLING_SERVICES)[number];
 
 /** What one billed unit is. Claim readiness counts 15-minute units; the others are for codes billed differently. */
@@ -103,7 +103,7 @@ export const billingCodesTable = pgTable(
     index("idx_billing_codes_org_service").on(t.orgId, t.service),
     check(
       "billing_codes_service_check",
-      sql`${t.service} in ('SCC', 'Job_Coaching', 'Day_Habilitation', 'Early_Intervention', 'NMT', 'Other')`
+      sql`${t.service} in ('SCC', 'Job_Coaching', 'Job_Development', 'Day_Habilitation', 'Early_Intervention', 'NMT', 'Other')`
     ),
     check("billing_codes_unit_check", sql`${t.billingUnit} in ('15_min', 'hour', 'day', 'trip', 'each')`),
     check("billing_codes_rate_check", sql`${t.ratePerUnit} >= 0`),

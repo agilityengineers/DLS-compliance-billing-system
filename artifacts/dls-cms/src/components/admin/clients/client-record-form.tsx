@@ -348,7 +348,8 @@ export function ClientRecordForm({
         </div>
         {caseManagerNote && <p className="px-4 pb-2 text-xs text-foreground" role="status">{caseManagerNote}</p>}
         <p className="px-4 pb-4 text-xs text-muted-foreground">
-          Claim readiness still reads these weekly caps. Record the authorization itself, with its number and period, on the Authorizations tab.
+          Add each service, with its start date and approved amount, on the Services &amp; authorizations tab. Where a service there has a
+          weekly amount, claim readiness uses it for visits inside its dates; these weekly figures apply when no such service is on file.
         </p>
         {careTeam && (
           <ClientCareTeam

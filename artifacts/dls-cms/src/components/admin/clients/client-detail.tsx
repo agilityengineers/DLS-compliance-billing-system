@@ -66,7 +66,8 @@ export function ClientDetail({
   // counted from units alone, so those read "not available".
   const usage = useMemo<AuthorizationUsage>(
     () => (auth) => {
-      if (auth.service === "Other" || auth.unitBasis === "dollar") return null;
+      // Job development has no visit notes of its own yet, so nothing can be counted against it.
+      if (auth.service === "Other" || auth.service === "Job_Development" || auth.unitBasis === "dollar") return null;
       const inPeriod = delivered.filter((d) => d.service === auth.service && d.date >= auth.startDate && d.date <= auth.endDate);
       const units = inPeriod.reduce((s, d) => s + d.units, 0);
       if (auth.service === "NMT") return auth.unitBasis === "trip" ? units : null;
@@ -91,7 +92,7 @@ export function ClientDetail({
     record: "Record",
     contacts: "Contacts",
     insurance: "Insurance",
-    authorizations: "Authorizations",
+    authorizations: "Services & authorizations",
     files: "Files",
     health: "Health & support",
   };
@@ -149,7 +150,7 @@ export function ClientDetail({
         )}
         {tabs.includes("authorizations") && (
           <TabsContent value="authorizations" className="mt-4">
-            <ClientAuthorizationsTab clientId={client.id} today={today} usage={usage} />
+            <ClientAuthorizationsTab clientId={client.id} today={today} usage={usage} planStart={client.servicePlanStart} planEnd={client.servicePlanEnd} />
           </TabsContent>
         )}
         {tabs.includes("files") && (
