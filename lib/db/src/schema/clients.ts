@@ -306,6 +306,10 @@ export const clientContactsTable = pgTable(
     kind: text("kind").$type<ClientContactKind>().notNull(),
     name: text("name").notNull(),
     relationship: text("relationship"),
+    /** The agency a care-team member works for, e.g. the case management agency or a therapy practice. */
+    organization: text("organization"),
+    /** What that agency provides to the client, e.g. "Residential", "Behavioral services". */
+    serviceType: text("service_type"),
     phone: text("phone"),
     /** Separate work and cell numbers, mainly for case managers and external providers. */
     phoneWork: text("phone_work"),

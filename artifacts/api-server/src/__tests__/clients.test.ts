@@ -136,6 +136,9 @@ describe.skipIf(!TEST_URL)("client records", () => {
         dateOfBirth: "1998-03-14",
         gender: "Female",
         guardianshipStatus: "Guardian",
+        guardianName: "Maria Reyes",
+        guardianPhone: "970-555-0102",
+        guardianEmail: "maria@example.test",
         admissionDate: "2026-01-15",
         address1: "123 Main St",
         city: "Greeley",
@@ -177,6 +180,124 @@ describe.skipIf(!TEST_URL)("client records", () => {
     const read = await api("GET", `/api/clients/${clientId}`, undefined, schedulerCookie);
     expect(read.status).toBe(200);
     expect(read.body.client.id).toBe(clientId);
+  });
+
+  it("holds intake to the same guardian and rep payee rule as an edit", async () => {
+    const person = { firstName: "Noel", lastName: "Intake" };
+    const noGuardianDetails = await api("POST", "/api/clients", { ...person, guardianshipStatus: "Court appointed", guardianName: "Pat Intake" }, adminCookie);
+    expect(noGuardianDetails.status).toBe(400);
+    expect(noGuardianDetails.body.error.message).toMatch(/phone number/);
+    expect(noGuardianDetails.body.error.message).toMatch(/email address/);
+
+    const noPayeeDetails = await api("POST", "/api/clients", { ...person, repPayeeStatus: "Rep payee" }, adminCookie);
+    expect(noPayeeDetails.status).toBe(400);
+    expect(noPayeeDetails.body.error.message).toMatch(/rep payee's name/);
+
+    // Nothing was created by the refused attempts.
+    const roster = await api("GET", "/api/clients", undefined, adminCookie);
+    expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Intake")).toBe(false);
+
+    // A "No" to both questions is an answer in its own right and needs nothing more.
+    const neither = await api("POST", "/api/clients", { ...person, guardianshipStatus: "Not applicable", repPayeeStatus: "Not applicable" }, adminCookie);
+    expect(neither.status).toBe(201);
+    expect(neither.body.client).toMatchObject({ guardianshipStatus: "Not applicable", repPayeeStatus: "Not applicable", guardianName: null, repPayeeName: null });
+
+    const both = await api(
+      "POST",
+      "/api/clients",
+      {
+        firstName: "Wren",
+        lastName: "Intake",
+        guardianshipStatus: "Guardian",
+        guardianName: "Pat Intake",
+        guardianRelationship: "Mother",
+        guardianPhone: "970-555-0190",
+        guardianEmail: "Pat@Example.test",
+        guardianAddress1: "9 Oak Ct",
+        guardianCity: "Greeley",
+        guardianState: "co",
+        guardianZip: "80631",
+        repPayeeStatus: "Rep payee",
+        repPayeeName: "Weld Payee Services",
+        repPayeePhone: "970-555-0191",
+        repPayeeEmail: "Office@Payee.example",
+        repPayeeAddress1: "200 9th St",
+        repPayeeCity: "Greeley",
+        repPayeeState: "co",
+        repPayeeZip: "80631",
+      },
+      schedulerCookie
+    );
+    expect(both.status).toBe(201);
+    expect(both.body.client).toMatchObject({
+      guardianshipStatus: "Guardian",
+      guardianName: "Pat Intake",
+      guardianEmail: "pat@example.test",
+      guardianState: "CO",
+      repPayeeStatus: "Rep payee",
+      repPayeeName: "Weld Payee Services",
+      repPayeeEmail: "office@payee.example",
+      repPayeeState: "CO",
+    });
+  });
+
+  it("saves the care team with the intake, in one write, when contacts are available", async () => {
+    const team = [
+      {
+        kind: "case_manager",
+        organization: "Envision",
+        name: "Jordan Lee",
+        serviceType: "Case management",
+        phoneCell: "970-555-0141",
+        email: "JLee@Envision.example",
+        address1: "1050 37th St",
+        city: "Evans",
+        state: "co",
+        zip: "80620",
+      },
+      { kind: "external_provider", organization: "North Range Behavioral Health", name: "Sam Ortiz", serviceType: "Mental health", phoneWork: "970-555-0160" },
+    ];
+    const created = await api("POST", "/api/clients", { firstName: "Tess", lastName: "Teamwork", contacts: team }, schedulerCookie);
+    expect(created.status).toBe(201);
+    expect(created.body.contacts).toHaveLength(2);
+    const teamClientId = created.body.client.id as string;
+
+    const listed = await api("GET", `/api/clients/${teamClientId}/contacts`, undefined, adminCookie);
+    expect(listed.body.contacts).toHaveLength(2);
+    const cm = listed.body.contacts.find((c: { kind: string }) => c.kind === "case_manager");
+    expect(cm).toMatchObject({
+      organization: "Envision",
+      name: "Jordan Lee",
+      serviceType: "Case management",
+      phoneCell: "970-555-0141",
+      email: "jlee@envision.example",
+      state: "CO",
+    });
+
+    // The agency and the type of service are editable like any other field.
+    const edited = await api("PATCH", `/api/clients/${teamClientId}/contacts/${cm.id}`, { organization: "Envision Inc.", serviceType: "" }, adminCookie);
+    expect(edited.status).toBe(200);
+    expect(edited.body.contact).toMatchObject({ organization: "Envision Inc.", serviceType: null, name: "Jordan Lee" });
+
+    const audit = await api("GET", "/api/org/audit?limit=200", undefined, adminCookie);
+    const added = audit.body.entries.filter((e: any) => e.action === "client.contact_added" && e.targetId === teamClientId);
+    expect(added).toHaveLength(2);
+    expect(added.every((e: any) => e.details.atIntake === true)).toBe(true);
+    expect(JSON.stringify(added)).not.toMatch(/Jordan|Envision/);
+
+    // One bad team member refuses the whole intake: no client is left behind without its team.
+    const bad = await api("POST", "/api/clients", { firstName: "Half", lastName: "Saved", contacts: [team[0], { kind: "external_provider", name: "" }] }, adminCookie);
+    expect(bad.status).toBe(400);
+    // Without the contacts capability the team cannot ride in on the intake either.
+    expect((await api("PUT", "/api/org/features/clients.contacts", { roles: { Scheduler: false } }, adminCookie)).status).toBe(200);
+    try {
+      const refused = await api("POST", "/api/clients", { firstName: "Half", lastName: "Saved", contacts: team }, schedulerCookie);
+      expect(refused.status).toBe(403);
+    } finally {
+      await api("PUT", "/api/org/features/clients.contacts", { roles: { Scheduler: true } }, adminCookie);
+    }
+    const roster = await api("GET", "/api/clients", undefined, adminCookie);
+    expect(roster.body.clients.some((c: { lastName: string }) => c.lastName === "Saved")).toBe(false);
   });
 
   it("marks the first diagnosis principal when none is marked", async () => {
@@ -237,6 +358,9 @@ describe.skipIf(!TEST_URL)("client records", () => {
   });
 
   it("requires the guardian's name, phone and email when guardianship is set to a guardian", async () => {
+    // Start from a record that names no guardian, as one made before the details were asked for would be.
+    const blank = await api("PATCH", `/api/clients/${clientId}`, { guardianshipStatus: "Not applicable", guardianName: "", guardianPhone: "", guardianEmail: "" }, adminCookie);
+    expect(blank.status).toBe(200);
     const missing = await api("PATCH", `/api/clients/${clientId}`, { guardianshipStatus: "Court appointed", guardianName: "Maria Reyes" }, schedulerCookie);
     expect(missing.status).toBe(400);
     expect(missing.body.error.message).toContain("phone number, email address");

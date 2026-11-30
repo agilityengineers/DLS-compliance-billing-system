@@ -87,6 +87,9 @@ const Diagnosis = z.object({
   isPrimary: z.boolean().optional(),
 });
 
+/** The most contacts (or, later, services) one intake may carry. */
+const INTAKE_LIST_MAX = 25;
+
 /** Everything on the record that intake or a later edit may set. */
 const ClientFields = z.object({
   middleName: optionalText(120),
@@ -168,6 +171,13 @@ const ClientBody = ClientFields.extend({
    * same practice client twice returns the copy that already exists.
    */
   sampleKey: z.string().trim().min(1).max(64).optional(),
+  /**
+   * The people around the client that intake already knows — in practice the
+   * care team: the case manager and the other agencies serving the client.
+   * Written in the same transaction as the record, so an intake is never
+   * half-saved. Needs clients.contacts, like adding them afterwards does.
+   */
+  contacts: z.array(z.lazy(() => ContactBody)).max(INTAKE_LIST_MAX).optional(),
 });
 
 const ClientPatch = ClientFields.extend({
@@ -180,6 +190,9 @@ const ContactBody = z.object({
   kind: z.enum(CLIENT_CONTACT_KINDS),
   name: z.string().trim().min(1).max(160),
   relationship: optionalText(80),
+  /** The agency a care-team member works for, and what it provides to the client. */
+  organization: optionalText(160),
+  serviceType: optionalText(120),
   phone: optionalText(40),
   phoneWork: optionalText(40),
   phoneCell: optionalText(40),
@@ -424,6 +437,8 @@ export function toContactJson(r: ClientContactRow) {
     kind: r.kind,
     name: r.name,
     relationship: r.relationship,
+    organization: r.organization,
+    serviceType: r.serviceType,
     phone: r.phone,
     phoneWork: r.phoneWork,
     phoneCell: r.phoneCell,
@@ -605,6 +620,9 @@ function repPayeeValues(
   };
 }
 
+/** Stands in for "the record before the edit" when there is none yet (intake). */
+const NO_CLIENT = {} as ClientRow;
+
 /**
  * When an edit sets the rep payee status to "Rep payee", the record must say
  * who the payee is and how to reach them — name, phone and email as they will
@@ -630,9 +648,10 @@ function requireRepPayeeDetails(
 /**
  * When an edit sets guardianship to "Guardian" or "Court appointed", the
  * record must say who the guardian is and how to reach them: name, phone and
- * email, as they will stand after the edit. Intake (create) and edits that do
- * not touch guardianship are left alone, so an older record without the
- * details can still be saved field by field until someone fills them in.
+ * email, as they will stand after the edit. Intake is held to the same rule
+ * when it names a guardian. Edits that do not touch guardianship are left
+ * alone, so an older record without the details can still be saved field by
+ * field until someone fills them in.
  */
 function requireGuardianDetails(
   body: z.infer<typeof ClientFields>,
@@ -650,6 +669,29 @@ function requireGuardianDetails(
   if (missing.length > 0) {
     throw badRequest(`A client with a guardian needs the guardian's ${missing.join(", ")}.`, { missing });
   }
+}
+
+/** The column values for a new contact, from the validated body. */
+function contactValues(body: z.infer<typeof ContactBody>) {
+  return {
+    kind: body.kind,
+    name: body.name,
+    relationship: blankToNull(body.relationship),
+    organization: blankToNull(body.organization),
+    serviceType: blankToNull(body.serviceType),
+    phone: blankToNull(body.phone),
+    phoneWork: blankToNull(body.phoneWork),
+    phoneCell: blankToNull(body.phoneCell),
+    email: blankToNull(body.email)?.toLowerCase() ?? null,
+    address1: blankToNull(body.address1),
+    city: blankToNull(body.city),
+    state: blankToNull(body.state)?.toUpperCase() ?? null,
+    zip: blankToNull(body.zip),
+    npi: blankToNull(body.npi),
+    isPrimary: body.isPrimary ?? false,
+    notes: blankToNull(body.notes),
+    startDate: blankToNull(body.startDate),
+  };
 }
 
 /** Drop the keys a PATCH did not mention so the update touches only what was sent. */
@@ -771,6 +813,10 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const body = ClientBody.parse(req.body);
     requireHealthForWrite(body, auth);
     if (body.sampleKey && body.sourceLeadId) throw badRequest("A practice record cannot come from an inquiry.");
+    const intakeContacts = body.contacts ?? [];
+    if (intakeContacts.length > 0 && !auth.effectiveKeys.has("clients.contacts")) {
+      throw forbidden("Adding the care team at intake requires clients.contacts access.");
+    }
 
     // A practice client is copied at most once per organization: asking again
     // (a second tab, a double click) hands back the copy that already exists.
@@ -790,6 +836,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
 
     interface Conversion {
       client: ClientRow;
+      contacts: ClientContactRow[];
       lead: LeadRow | null;
       fromStage: LeadStageRow | undefined;
       wonStage: LeadStageRow | undefined;
@@ -815,6 +862,11 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
         }
 
         const values = fieldValues(body, "create");
+        // An intake that says there is a guardian or a rep payee must also
+        // say who and how to reach them — the rule an edit is held to, so a
+        // record never starts life in a state its own form would refuse.
+        requireGuardianDetails(body, NO_CLIENT, values);
+        requireRepPayeeDetails(body, NO_CLIENT, values);
         const [created] = await tx
           .insert(clientsTable)
           .values({
@@ -846,7 +898,14 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
             actorUserId: auth.realUser.id,
           });
         }
-        return { client: created!, lead, fromStage, wonStage };
+        const contacts =
+          intakeContacts.length > 0
+            ? await tx
+                .insert(clientContactsTable)
+                .values(intakeContacts.map((c) => ({ orgId, clientId: created!.id, ...contactValues(c) })))
+                .returning()
+            : [];
+        return { client: created!, contacts, lead, fromStage, wonStage };
       });
     } catch (e) {
       const violated = uniqueViolationOf(e);
@@ -861,7 +920,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       if (violated !== null) throw conflict("MEDICAID_ID_TAKEN", "A client with that Medicaid ID already exists.");
       throw e;
     }
-    const { client, lead, fromStage, wonStage } = outcome;
+    const { client, contacts, lead, fromStage, wonStage } = outcome;
 
     const actor = actorFor(req, auth, orgId);
     await recordAudit(db, {
@@ -871,6 +930,15 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       targetId: client.id,
       details: { sourceLeadId: lead?.id ?? null, ...(client.sampleKey ? { practiceRecord: true } : {}) },
     });
+    for (const contact of contacts) {
+      await recordAudit(db, {
+        ...actor,
+        action: "client.contact_added",
+        targetType: "client",
+        targetId: client.id,
+        details: { contactId: contact.id, kind: contact.kind, atIntake: true },
+      });
+    }
     if (lead && wonStage) {
       await recordAudit(db, {
         ...actor,
@@ -880,7 +948,11 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
         details: { clientId: client.id, from: fromStage?.key ?? null, to: wonStage.key },
       });
     }
-    res.status(201).json({ client: visibleClient(client, auth), convertedLeadId: lead?.id ?? null });
+    res.status(201).json({
+      client: visibleClient(client, auth),
+      convertedLeadId: lead?.id ?? null,
+      contacts: contacts.map(toContactJson),
+    });
   });
 
   router.patch("/clients/:id", async (req, res) => {
@@ -941,25 +1013,7 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
     const body = ContactBody.parse(req.body);
     const [row] = await db
       .insert(clientContactsTable)
-      .values({
-        orgId,
-        clientId: client.id,
-        kind: body.kind,
-        name: body.name,
-        relationship: blankToNull(body.relationship),
-        phone: blankToNull(body.phone),
-        phoneWork: blankToNull(body.phoneWork),
-        phoneCell: blankToNull(body.phoneCell),
-        email: blankToNull(body.email)?.toLowerCase() ?? null,
-        address1: blankToNull(body.address1),
-        city: blankToNull(body.city),
-        state: blankToNull(body.state)?.toUpperCase() ?? null,
-        zip: blankToNull(body.zip),
-        npi: blankToNull(body.npi),
-        isPrimary: body.isPrimary ?? false,
-        notes: blankToNull(body.notes),
-        startDate: blankToNull(body.startDate),
-      })
+      .values({ orgId, clientId: client.id, ...contactValues(body) })
       .returning();
     await recordAudit(db, { ...actorFor(req, auth, orgId), action: "client.contact_added", targetType: "client", targetId: client.id, details: { contactId: row!.id, kind: body.kind } });
     res.status(201).json({ contact: toContactJson(row!) });
@@ -974,6 +1028,8 @@ export function clientsRouter(db: Db, _config: AppConfig, _deps: { mailer: Maile
       kind: body.kind,
       name: body.name,
       relationship: patchText(body.relationship),
+      organization: patchText(body.organization),
+      serviceType: patchText(body.serviceType),
       phone: patchText(body.phone),
       phoneWork: patchText(body.phoneWork),
       phoneCell: patchText(body.phoneCell),

@@ -24,5 +24,14 @@ export default async function NewClientPage(props: PageProps) {
     }
   }
   // The photo is stored by the API, so it is offered only with real sign-in.
-  return <NewClientForm prefill={prefill} photoEnabled={isApiAuth()} />;
+  // So are the guardian, the rep payee and the care team, which additionally
+  // needs the contacts capability, as adding a contact afterwards does.
+  return (
+    <NewClientForm
+      prefill={prefill}
+      photoEnabled={isApiAuth()}
+      detailsEnabled={isApiAuth()}
+      careTeamEnabled={isApiAuth() && ctx.features.has("clients.contacts")}
+    />
+  );
 }

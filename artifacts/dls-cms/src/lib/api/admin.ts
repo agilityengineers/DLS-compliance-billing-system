@@ -808,7 +808,19 @@ export interface ClientCreateInput extends ClientFieldsInput {
   sourceLeadId?: string;
   /** Copy a synthetic demo client (by its id) as a PRACTICE record. Idempotent. */
   sampleKey?: string;
+  /** The care team intake already knows; saved with the record (needs clients.contacts). */
+  contacts?: ClientContactInput[];
 }
+
+/** What intake adds to the basic record: the guardian, the rep payee and the care team. */
+export type ClientIntakeExtras = Pick<
+  ClientCreateInput,
+  | "guardianshipStatus" | "guardianName" | "guardianRelationship" | "guardianEmail" | "guardianPhone"
+  | "guardianAddress1" | "guardianAddress2" | "guardianCity" | "guardianState" | "guardianZip"
+  | "repPayeeStatus" | "repPayeeName" | "repPayeeNumber" | "repPayeePhone" | "repPayeeEmail"
+  | "repPayeeAddress1" | "repPayeeAddress2" | "repPayeeCity" | "repPayeeState" | "repPayeeZip"
+  | "contacts"
+>;
 
 export interface ClientPatchInput extends ClientFieldsInput {
   firstName?: string;
@@ -823,6 +835,10 @@ export interface ClientContact {
   kind: ClientContactKind;
   name: string;
   relationship: string | null;
+  /** The agency a care-team member works for. */
+  organization: string | null;
+  /** What that agency provides to the client. */
+  serviceType: string | null;
   phone: string | null;
   phoneWork: string | null;
   phoneCell: string | null;
@@ -844,6 +860,8 @@ export interface ClientContactInput {
   kind: ClientContactKind;
   name: string;
   relationship?: string;
+  organization?: string;
+  serviceType?: string;
   phone?: string;
   phoneWork?: string;
   phoneCell?: string;
