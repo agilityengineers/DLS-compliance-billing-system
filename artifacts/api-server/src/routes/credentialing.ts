@@ -2,6 +2,8 @@
 //
 // The registry decides what blocks a staff account from billing, so:
 //   · reading it needs a signed-in member of the organization
+//   · credential evidence is read per organization: a caller sees the rows of
+//     their own organization's staff and nobody else's
 //   · changing it is Admin-only — these are the switches that stop claims
 //   · every write is validated against the generated contract first
 //   · the two policy switches are kept coherent (an item nobody is required
@@ -10,10 +12,10 @@
 // That last rule is also a CHECK constraint in the migration. This is the
 // friendly version of it, not a substitute.
 import { Router, type IRouter } from "express";
-import { eq, asc } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "@workspace/db";
-import { requirementsTable, staffCredentialsTable, type RequirementRow } from "@workspace/db";
-import { requireAuth, requireRole } from "../middlewares/auth";
+import { requirementsTable, staffCredentialsTable, usersTable, type RequirementRow } from "@workspace/db";
+import { requireAuth, requireAuthContext, requireRole } from "../middlewares/auth";
 import {
   ListRequirementsResponse, UpdateRequirementBody, UpdateRequirementParams,
   ListStaffCredentialsQueryParams, ListStaffCredentialsResponse
@@ -108,17 +110,44 @@ export function credentialingRouter(db: Db): IRouter {
     res.json(toRequirement(updated));
   });
 
+  // Credential evidence for the caller's organization only.
+  //
+  // staff_credentials has no org_id of its own: a row belongs to the
+  // organization of the account its staff_id names. The INNER JOIN is the
+  // scope — a row is served only when that account exists and sits in the
+  // caller's organization. A row whose staff_id matches no account belongs to
+  // no organization, so it is served to nobody; a staffId from another
+  // organization narrows to an empty list rather than to that person's rows.
   router.get("/staff-credentials", requireAuth, async (req, res) => {
     const query = ListStaffCredentialsQueryParams.safeParse(req.query);
     if (!query.success) {
       res.status(400).json({ error: "Invalid staff id." });
       return;
     }
+    // The organization of the EFFECTIVE user, as everywhere else: a provider
+    // viewing as a member reads that member's organization, and a provider
+    // acting as itself has no organization and therefore no roster.
+    const orgId = requireAuthContext(res).effectiveUser.orgId;
+    if (!orgId) {
+      res.json(ListStaffCredentialsResponse.parse([]));
+      return;
+    }
     const staffId = query.data.staffId;
-    const base = db.select().from(staffCredentialsTable);
-    const rows = staffId
-      ? await base.where(eq(staffCredentialsTable.staffId, staffId))
-      : await base;
+    const inCallersOrg = eq(usersTable.orgId, orgId);
+    const rows = await db
+      .select({
+        staffId: staffCredentialsTable.staffId,
+        requirementId: staffCredentialsTable.requirementId,
+        status: staffCredentialsTable.status,
+        completedOn: staffCredentialsTable.completedOn,
+        expiresOn: staffCredentialsTable.expiresOn,
+        note: staffCredentialsTable.note,
+        waivedBy: staffCredentialsTable.waivedBy,
+        waiveReason: staffCredentialsTable.waiveReason
+      })
+      .from(staffCredentialsTable)
+      .innerJoin(usersTable, eq(usersTable.id, staffCredentialsTable.staffId))
+      .where(staffId ? and(inCallersOrg, eq(staffCredentialsTable.staffId, staffId)) : inCallersOrg);
 
     res.json(
       ListStaffCredentialsResponse.parse(
