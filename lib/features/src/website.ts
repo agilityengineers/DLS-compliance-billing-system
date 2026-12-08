@@ -11,6 +11,7 @@ export const WEBSITE_PAGES = [
   { page: "news.html", label: "News & Insights" },
   { page: "privacy.html", label: "Privacy" },
   { page: "accessibility.html", label: "Accessibility" },
+  { page: "tranquil-trails.html", label: "Tranquil Trails Massage Therapy" },
 ] as const;
 
 export type WebsitePage = (typeof WEBSITE_PAGES)[number]["page"];
