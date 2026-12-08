@@ -1282,9 +1282,24 @@ export interface WebsiteFeedItem {
 
 export type WebsiteFeedBlockInput = Omit<WebsiteFeedBlockRow, "id" | "createdAt" | "updatedAt">;
 
+/** A website button the console can re-point: what it says and where it goes now, and its defaults. */
+export interface WebsiteLinkRow {
+  key: string;
+  name: string;
+  where: string;
+  label: string;
+  href: string;
+  defaultLabel: string;
+  defaultHref: string;
+  isDefault: boolean;
+  updatedAt: string | null;
+}
+
 export const websiteApi = {
   state: () =>
-    apiFetch<{ feeds: WebsiteFeedRow[]; blocks: WebsiteFeedBlockRow[]; pages: { page: string; label: string }[] }>("/platform/website"),
+    apiFetch<{ feeds: WebsiteFeedRow[]; blocks: WebsiteFeedBlockRow[]; pages: { page: string; label: string }[]; links: WebsiteLinkRow[] }>(
+      "/platform/website"
+    ),
   preview: (url: string) =>
     apiFetch<{ url: string; title: string; items: WebsiteFeedItem[] }>("/platform/website/feeds/preview", { method: "POST", json: { url } }),
   addFeed: (input: { name: string; url: string; enabled?: boolean }) =>
@@ -1299,6 +1314,9 @@ export const websiteApi = {
   updateBlock: (id: string, patch: Partial<WebsiteFeedBlockInput>) =>
     apiFetch<{ block: WebsiteFeedBlockRow }>(`/platform/website/blocks/${id}`, { method: "PATCH", json: patch }),
   removeBlock: (id: string) => apiFetch<{ ok: true }>(`/platform/website/blocks/${id}`, { method: "DELETE" }),
+  saveLink: (key: string, input: { label: string; href: string }) =>
+    apiFetch<{ link: WebsiteLinkRow }>(`/platform/website/links/${encodeURIComponent(key)}`, { method: "PUT", json: input }),
+  resetLink: (key: string) => apiFetch<{ link: WebsiteLinkRow }>(`/platform/website/links/${encodeURIComponent(key)}`, { method: "DELETE" }),
 };
 
 // ── staff: adding a person, their profile, documents and credential evidence ──

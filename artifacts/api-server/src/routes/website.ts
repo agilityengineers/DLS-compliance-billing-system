@@ -1,4 +1,4 @@
-// The public website's news feeds.
+// The public website's news feeds, and the buttons the console can re-point.
 //
 //   GET /public/website/feeds?page=news.html
 //       What the website asks for on each page load: the news blocks placed on
@@ -7,15 +7,21 @@
 //       <div data-feed-block="slug"> when it has one, and otherwise adds it as
 //       its own section near the end of the page.
 //
+//   GET /public/website/links
+//       The label and destination of each button the console can change
+//       (WEBSITE_LINKS): what the Super Admin saved, or the default. The
+//       website applies them to its <a data-site-link="key"> buttons.
+//
 //   /platform/website/*
 //       The Super Admin's controls (`platform.website`): add, test, refresh,
 //       switch off and remove feeds; create news blocks, choose their feeds,
-//       size and layout, and the pages they appear on. Every change is audited.
+//       size and layout, and the pages they appear on; and change or reset a
+//       website button. Every change is audited.
 import { Router, type IRouter, type Request } from "express";
 import { asc, eq, sql } from "drizzle-orm";
 import { z } from "zod/v4";
-import { FEED_BLOCK_LAYOUTS, websiteFeedBlocksTable, websiteFeedsTable, type Db } from "@workspace/db";
-import { WEBSITE_PAGES, isWebsitePage } from "@workspace/features";
+import { FEED_BLOCK_LAYOUTS, websiteFeedBlocksTable, websiteFeedsTable, websiteLinksTable, type Db } from "@workspace/db";
+import { WEBSITE_LINKS, WEBSITE_LINK_LABEL_MAX, WEBSITE_PAGES, checkWebsiteLinkHref, isWebsiteLinkKey, isWebsitePage } from "@workspace/features";
 import { recordAudit } from "../lib/audit";
 import type { AppConfig } from "../lib/config";
 import { badRequest, conflict, notFound } from "../lib/errors";
@@ -83,8 +89,24 @@ const BlockPatch = z.object({
 
 const PreviewBody = z.object({ url: FeedUrl });
 
+const LinkBody = z.object({
+  label: z.string().trim().min(1, "Give the button a label.").max(WEBSITE_LINK_LABEL_MAX, `Keep the label to ${WEBSITE_LINK_LABEL_MAX} characters or fewer.`),
+  href: z
+    .string()
+    .max(2000)
+    .transform((raw, ctx) => {
+      const checked = checkWebsiteLinkHref(raw);
+      if ("problem" in checked) {
+        ctx.addIssue({ code: "custom", message: checked.problem });
+        return z.NEVER;
+      }
+      return checked.href;
+    }),
+});
+
 type FeedRow = typeof websiteFeedsTable.$inferSelect;
 type BlockRow = typeof websiteFeedBlocksTable.$inferSelect;
+type LinkRow = typeof websiteLinksTable.$inferSelect;
 
 /** The constraint a Postgres 23505 names, whether thrown directly or wrapped as `cause`. */
 function uniqueViolation(e: unknown): string | null {
@@ -137,6 +159,25 @@ function blockView(b: BlockRow) {
   };
 }
 
+/** Every changeable button with what it currently says and where it goes: the saved row, or the default. */
+function linkViews(rows: readonly LinkRow[]) {
+  const saved = new Map(rows.map((r) => [r.key, r]));
+  return WEBSITE_LINKS.map((def) => {
+    const row = saved.get(def.key);
+    return {
+      key: def.key,
+      name: def.name,
+      where: def.where,
+      label: row?.label ?? def.defaultLabel,
+      href: row?.href ?? def.defaultHref,
+      defaultLabel: def.defaultLabel,
+      defaultHref: def.defaultHref,
+      isDefault: !row,
+      updatedAt: row?.updatedAt.toISOString() ?? null,
+    };
+  });
+}
+
 export function websiteRouter(db: Db, config: AppConfig, deps: { feedFetcher?: FeedFetcher }): IRouter {
   const router: IRouter = Router();
   const feeds = new WebsiteFeeds(db, { fetcher: deps.feedFetcher });
@@ -163,6 +204,12 @@ export function websiteRouter(db: Db, config: AppConfig, deps: { feedFetcher?: F
     // Shared caches may keep it briefly; the articles change every few minutes at most.
     res.setHeader("Cache-Control", "public, max-age=120");
     res.json({ page, blocks: built });
+  });
+
+  router.get("/public/website/links", async (_req, res) => {
+    const rows = await db.select().from(websiteLinksTable);
+    res.setHeader("Cache-Control", "public, max-age=120");
+    res.json({ links: linkViews(rows).map(({ key, label, href }) => ({ key, label, href })) });
   });
 
   // ── Super Admin ───────────────────────────────────────────────────────
@@ -192,11 +239,41 @@ export function websiteRouter(db: Db, config: AppConfig, deps: { feedFetcher?: F
   }
 
   router.get("/platform/website", canManage, async (_req, res) => {
-    const [feedRows, blockRows] = await Promise.all([
+    const [feedRows, blockRows, linkRows] = await Promise.all([
       db.select().from(websiteFeedsTable).orderBy(asc(websiteFeedsTable.name)),
       db.select().from(websiteFeedBlocksTable).orderBy(asc(websiteFeedBlocksTable.sortOrder), asc(websiteFeedBlocksTable.createdAt)),
+      db.select().from(websiteLinksTable),
     ]);
-    res.json({ feeds: feedRows.map(feedView), blocks: blockRows.map(blockView), pages: WEBSITE_PAGES });
+    res.json({ feeds: feedRows.map(feedView), blocks: blockRows.map(blockView), pages: WEBSITE_PAGES, links: linkViews(linkRows) });
+  });
+
+  /** Change what a website button says and where it goes. */
+  router.put("/platform/website/links/:key", canManage, async (req, res) => {
+    const key = String(req.params.key);
+    if (!isWebsiteLinkKey(key)) throw notFound("No such button.");
+    const body = LinkBody.parse(req.body);
+    const [before] = await db.select().from(websiteLinksTable).where(eq(websiteLinksTable.key, key));
+    const [row] = await db
+      .insert(websiteLinksTable)
+      .values({ key, label: body.label, href: body.href })
+      .onConflictDoUpdate({ target: websiteLinksTable.key, set: { label: body.label, href: body.href, updatedAt: new Date() } })
+      .returning();
+    const def = WEBSITE_LINKS.find((l) => l.key === key)!;
+    await audit(req, "website.link_updated", "website_link", key, {
+      label: body.label,
+      href: body.href,
+      previous: { label: before?.label ?? def.defaultLabel, href: before?.href ?? def.defaultHref },
+    });
+    res.json({ link: linkViews(row ? [row] : []).find((l) => l.key === key) });
+  });
+
+  /** Put a website button back to the label and destination written into the page. */
+  router.delete("/platform/website/links/:key", canManage, async (req, res) => {
+    const key = String(req.params.key);
+    if (!isWebsiteLinkKey(key)) throw notFound("No such button.");
+    const [removed] = await db.delete(websiteLinksTable).where(eq(websiteLinksTable.key, key)).returning();
+    if (removed) await audit(req, "website.link_reset", "website_link", key, { previous: { label: removed.label, href: removed.href } });
+    res.json({ link: linkViews([]).find((l) => l.key === key) });
   });
 
   /** Read an address once and show what it holds, without saving anything. */

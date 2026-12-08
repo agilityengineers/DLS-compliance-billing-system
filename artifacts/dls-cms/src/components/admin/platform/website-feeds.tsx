@@ -15,6 +15,7 @@ import {
   type WebsiteFeedBlockRow,
   type WebsiteFeedItem,
   type WebsiteFeedRow,
+  type WebsiteLinkRow,
 } from "@/lib/api/admin";
 import { errorMessage } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { fmtDate, fmtDateTime, relativeTime } from "@/components/admin/platform/format";
+import { LinksSection } from "@/components/admin/platform/website-links";
 
 const SELECT = "h-10 w-full rounded-btn border border-border bg-card px-3 text-sm";
 
@@ -45,6 +47,7 @@ export function WebsiteFeedsPanel() {
   const [feeds, setFeeds] = useState<WebsiteFeedRow[] | null>(null);
   const [blocks, setBlocks] = useState<WebsiteFeedBlockRow[]>([]);
   const [pages, setPages] = useState<Page[]>([]);
+  const [links, setLinks] = useState<WebsiteLinkRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -53,6 +56,7 @@ export function WebsiteFeedsPanel() {
       setFeeds(s.feeds);
       setBlocks(s.blocks);
       setPages(s.pages);
+      setLinks(s.links ?? []);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -69,6 +73,7 @@ export function WebsiteFeedsPanel() {
     <div className="space-y-8">
       <FeedsSection feeds={feeds} onChanged={load} />
       <BlocksSection blocks={blocks} feeds={feeds} pages={pages} onChanged={load} />
+      {links.length > 0 && <LinksSection links={links} onChanged={load} />}
     </div>
   );
 }

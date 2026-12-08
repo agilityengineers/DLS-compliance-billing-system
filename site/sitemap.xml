@@ -3,7 +3,7 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://durablelifeskills.com/</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <image:image>
       <image:loc>https://durablelifeskills.com/assets/og-image.jpg</image:loc>
       <image:title>Durable Life Skills, Inc. - Because it's a jungle out there.</image:title>
@@ -11,26 +11,30 @@
   </url>
   <url>
     <loc>https://durablelifeskills.com/services.html</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-08</lastmod>
   </url>
   <url>
     <loc>https://durablelifeskills.com/about.html</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-08</lastmod>
   </url>
   <url>
     <loc>https://durablelifeskills.com/contact.html</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-08</lastmod>
   </url>
   <url>
     <loc>https://durablelifeskills.com/news.html</loc>
-    <lastmod>2026-11-05</lastmod>
+    <lastmod>2026-12-08</lastmod>
   </url>
   <url>
     <loc>https://durablelifeskills.com/privacy.html</loc>
-    <lastmod>2026-11-05</lastmod>
+    <lastmod>2026-12-08</lastmod>
+  </url>
+  <url>
+    <loc>https://durablelifeskills.com/tranquil-trails.html</loc>
+    <lastmod>2026-12-08</lastmod>
   </url>
   <url>
     <loc>https://durablelifeskills.com/accessibility.html</loc>
-    <lastmod>2026-11-05</lastmod>
+    <lastmod>2026-12-08</lastmod>
   </url>
 </urlset>

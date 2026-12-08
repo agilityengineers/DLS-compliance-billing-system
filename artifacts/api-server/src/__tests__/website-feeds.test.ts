@@ -9,7 +9,10 @@
 // feed and its two blocks in place, the website gets the blocks placed on the
 // page it asks about, only the Super Admin may change them, every change is
 // audited, and a restart never brings back what the Super Admin removed.
+// The same two halves cover the website buttons the console can re-point: the
+// address check on its own, then saving, serving and resetting one over HTTP.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WEBSITE_LINKS, checkWebsiteLinkHref } from "@workspace/features";
 import { createApp } from "../app";
 import { bootstrapPlatform } from "../lib/bootstrap";
 import { loadConfig } from "../lib/config";
@@ -138,6 +141,58 @@ describe("feed addresses", () => {
     expect(pageOf("news.html")).toBe("news.html");
     expect(pageOf("/login")).toBeNull();
     expect(pageOf(undefined)).toBeNull();
+  });
+});
+
+describe("website button destinations", () => {
+  it("accepts a page of the website, an https address or a phone number, tidied", () => {
+    expect(checkWebsiteLinkHref("contact.html")).toEqual({ href: "contact.html" });
+    expect(checkWebsiteLinkHref(" /contact ")).toEqual({ href: "contact.html" });
+    expect(checkWebsiteLinkHref("/contact.html#referrals")).toEqual({ href: "contact.html#referrals" });
+    expect(checkWebsiteLinkHref("tranquil-trails.html")).toEqual({ href: "tranquil-trails.html" });
+    expect(checkWebsiteLinkHref("/")).toEqual({ href: "/" });
+    expect(checkWebsiteLinkHref("index.html#faq")).toEqual({ href: "/#faq" });
+    expect(checkWebsiteLinkHref("https://booking.example.com/tranquil-trails?ref=site#book")).toEqual({
+      href: "https://booking.example.com/tranquil-trails?ref=site#book",
+    });
+    expect(checkWebsiteLinkHref("HTTPS://Example.com")).toEqual({ href: "https://Example.com" });
+    expect(checkWebsiteLinkHref("tel:+19708932145")).toEqual({ href: "tel:+19708932145" });
+  });
+
+  it("refuses anything that could run a script, leave https or miss the website", () => {
+    for (const bad of [
+      "",
+      "   ",
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "http://example.com/",
+      "ftp://example.com/",
+      "mailto:someone@example.com",
+      "//evil.example/path",
+      "https://user:pw@example.com/",
+      "https://localhost/",
+      "https:///nohost",
+      'https://example.com/"onmouseover="x',
+      "https://example.com/a b",
+      "secret.html",
+      "login",
+      "../admin",
+      "contact.html?next=https://evil.example",
+      "contact.html#1bad",
+      "tel:911",
+      "tel:+1 (970) 893-2145",
+      "x".repeat(600),
+    ]) {
+      expect(checkWebsiteLinkHref(bad), JSON.stringify(bad)).toHaveProperty("problem");
+    }
+  });
+
+  it("keeps every default pointing somewhere it would itself accept", () => {
+    for (const link of WEBSITE_LINKS) {
+      expect(checkWebsiteLinkHref(link.defaultHref), link.key).toEqual({ href: link.defaultHref });
+      expect(link.defaultLabel.length).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -321,5 +376,58 @@ describe.skipIf(!TEST_URL)("website feeds over HTTP", () => {
     const empty = await api("GET", "/api/platform/website", undefined, superCookie);
     expect(empty.body.feeds).toEqual([]);
     expect(empty.body.blocks).toEqual([]);
+  });
+
+  it("serves each website button's default until the Super Admin changes it, and audits the change", async () => {
+    const before = await api("GET", "/api/public/website/links");
+    expect(before.status).toBe(200);
+    expect(before.body.links).toEqual(WEBSITE_LINKS.map((l) => ({ key: l.key, label: l.defaultLabel, href: l.defaultHref })));
+
+    const path = "/api/platform/website/links/tranquil-trails-home";
+    const change = { label: "Book a massage", href: "https://booking.example.com/tranquil-trails" };
+    expect((await api("PUT", path, change)).status).toBe(401);
+    expect((await api("PUT", path, change, adminCookie)).status).toBe(403);
+    expect((await api("DELETE", path, undefined, adminCookie)).status).toBe(403);
+    expect((await api("PUT", "/api/platform/website/links/no-such-button", change, superCookie)).status).toBe(404);
+    for (const bad of [
+      { label: "Book", href: "javascript:alert(1)" },
+      { label: "Book", href: "http://booking.example.com/" },
+      { label: "Book", href: "secret.html" },
+      { label: "", href: "contact.html" },
+      { label: "x".repeat(41), href: "contact.html" },
+    ]) {
+      expect((await api("PUT", path, bad, superCookie)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect((await api("GET", "/api/public/website/links")).body).toEqual(before.body);
+
+    const saved = await api("PUT", path, change, superCookie);
+    expect(saved.status).toBe(200);
+    expect(saved.body.link).toMatchObject({ key: "tranquil-trails-home", ...change, isDefault: false, defaultHref: "tranquil-trails.html" });
+    // Saving again replaces the row rather than adding a second one; a site page is stored tidied.
+    const again = await api("PUT", path, { label: " Learn more ", href: "/contact#referrals" }, superCookie);
+    expect(again.body.link).toMatchObject({ label: "Learn more", href: "contact.html#referrals", isDefault: false });
+
+    const served = await api("GET", "/api/public/website/links");
+    expect(served.body.links.find((l: any) => l.key === "tranquil-trails-home")).toEqual({
+      key: "tranquil-trails-home",
+      label: "Learn more",
+      href: "contact.html#referrals",
+    });
+    // The other button is untouched.
+    expect(served.body.links.find((l: any) => l.key === "tranquil-trails-page")).toMatchObject({ href: "contact.html" });
+    const state = await api("GET", "/api/platform/website", undefined, superCookie);
+    expect(state.body.links.map((l: any) => [l.key, l.isDefault])).toEqual([
+      ["tranquil-trails-home", false],
+      ["tranquil-trails-page", true],
+    ]);
+
+    const reset = await api("DELETE", path, undefined, superCookie);
+    expect(reset.status).toBe(200);
+    expect(reset.body.link).toMatchObject({ label: "Learn More", href: "tranquil-trails.html", isDefault: true });
+    expect((await api("GET", "/api/public/website/links")).body).toEqual(before.body);
+
+    const audit = await api("GET", "/api/platform/audit?category=website", undefined, superCookie);
+    const entries = (audit.body.entries as any[]).filter((e) => e.action.startsWith("website.link_"));
+    expect(entries.map((e) => e.action).sort()).toEqual(["website.link_reset", "website.link_updated", "website.link_updated"]);
   });
 });

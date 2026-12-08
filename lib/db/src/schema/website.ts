@@ -9,8 +9,10 @@
 //                        slot written into its HTML (<div data-feed-block="slug">)
 //                        or, when the page has no such slot, as its own section
 //                        near the end of the page.
+//   website_links        a website button whose label and destination the Super
+//                        Admin has changed from its default
 //
-// Both belong to the platform, not to an organization: the website is the
+// All belong to the platform, not to an organization: the website is the
 // provider's, and only a provider account with `platform.website` edits them.
 // The articles themselves are never stored — the API reads each feed on demand
 // and keeps a short-lived copy in memory.
@@ -65,3 +67,18 @@ export const websiteFeedBlocksTable = pgTable(
     check("website_feed_blocks_max_items_check", sql`${t.maxItems} between 1 and 24`),
   ]
 );
+
+/**
+ * website_links — a button on the website whose label and destination the
+ * Super Admin has changed. The buttons that can be changed, and their
+ * defaults, are WEBSITE_LINKS in @workspace/features; a row here overrides one
+ * of them, and removing the row puts the default back. `key` is that list's
+ * key (e.g. "tranquil-trails-home").
+ */
+export const websiteLinksTable = pgTable("website_links", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  /** Already checked by checkWebsiteLinkHref: a site page, an https address or a tel: number. */
+  href: text("href").notNull(),
+  ...timestamps,
+});

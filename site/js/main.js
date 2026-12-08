@@ -159,6 +159,40 @@
       });
   }
 
+  /* ---------------------------------------------------------------------
+     BUTTONS THE PORTAL CAN RE-POINT
+     ---------------------------------------------------------------------
+     A button written as <a data-site-link="key" href="default">Default</a>
+     takes its label and destination from the portal (Platform console →
+     Website → Buttons and links): GET /api/public/website/links. The portal
+     only stores a page of this site, an https address or a tel: number, and
+     the same check is repeated here. If the portal cannot be reached, the
+     button keeps the label and destination written in the HTML.
+     --------------------------------------------------------------------- */
+  const siteLinkEls = document.querySelectorAll("a[data-site-link]");
+  if (siteLinkEls.length && window.fetch) {
+    const siteHref = (u) => (typeof u === "string" && (/^https:\/\/[^\s"'<>`\\]+$/i.test(u) || /^tel:\+?[0-9]{7,15}$/i.test(u) || /^(?:\/|[a-z0-9-]+\.html)(?:#[A-Za-z][A-Za-z0-9_-]*)?$/.test(u)) ? u : "");
+    fetch(API_BASE + "/api/public/website/links", { headers: { Accept: "application/json" }, credentials: "omit" })
+      .then((r) => { if (!r.ok) throw 0; return r.json(); })
+      .then((data) => {
+        const saved = {};
+        ((data && data.links) || []).forEach((l) => { if (l && typeof l.key === "string") saved[l.key] = l; });
+        siteLinkEls.forEach((el) => {
+          const link = saved[el.dataset.siteLink];
+          if (!link) return;
+          const href = siteHref(link.href);
+          if (!href) return; // not a destination this page accepts: leave the button as written
+          el.setAttribute("href", href);
+          // An outside address opens in a new tab, like the news links.
+          if (/^https:/i.test(href)) { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener"); }
+          else { el.removeAttribute("target"); el.removeAttribute("rel"); }
+          const label = typeof link.label === "string" ? link.label.trim().slice(0, 40) : "";
+          if (label) el.textContent = label;
+        });
+      })
+      .catch(() => { /* keep the defaults written in the HTML */ });
+  }
+
   /* ---------- Section eyebrows: draw in on first view ---------- */
   const eyebrows = document.querySelectorAll(".eyebrow:not(.quick__card .eyebrow)");
   if (eyebrows.length && "IntersectionObserver" in window) {
@@ -183,10 +217,11 @@
     sio.observe(steps);
   }
 
-  /* ---------- Where We Serve: Colorado map with pins (d3 + us-atlas) ---------- */
+  /* ---------- Counties serviced: Colorado map with pins (d3 + us-atlas) ---------- */
   const mapEl = document.getElementById("area-map");
   if (mapEl && window.d3 && window.topojson) {
-    const cities = [["Pueblo","Home office",-104.6091,38.2544,"home"],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Weld County",-104.7091,40.4233],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
+    // [city, county, longitude, latitude, "home" for the home office]. The county must match a data-county tile in index.html.
+    const cities = [["Pueblo","Pueblo County",-104.6091,38.2544],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Weld County",-104.7091,40.4233,"home"],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
     const served = ["08101", "08041", "08123", "08069"]; // Pueblo, El Paso, Weld, Larimer
     Promise.all([
       fetch("https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/counties-10m.json").then((r) => r.json()),
@@ -208,19 +243,19 @@
         .attr("transform", (d) => { const p = proj([d[2], d[3]]); return "translate(" + p[0] + "," + p[1] + ")"; });
       const pins = pinPos.append("g")
         .attr("class", (d) => "pin" + (d[4] === "home" ? " is-home" : ""))
-        .attr("data-city", (d) => d[0])
+        .attr("data-county", (d) => d[1])
         .style("--d", (d, i) => (1.4 + i * 0.25) + "s");
       pins.append("circle").attr("class", "ring").attr("r", 8);
       pins.append("circle").attr("class", "dot").attr("r", (d) => d[4] === "home" ? 7 : 5.5);
       const leftLabel = (d) => d[0] === "Loveland" || d[0] === "Pueblo West";
-      pins.append("text").attr("x", (d) => leftLabel(d) ? -12 : 13).attr("y", (d) => d[0] === "Pueblo" ? 6 : 5)
+      pins.append("text").attr("x", (d) => leftLabel(d) ? -12 : 13).attr("y", (d) => d[4] === "home" ? 6 : 5)
         .attr("text-anchor", (d) => leftLabel(d) ? "end" : "start").text((d) => d[0]);
-      // Hover sync between pins and list
+      // Hover sync between a county tile and that county's pins
       const areaEl = mapEl.closest(".area");
-      const hot = (name, on) => areaEl.querySelectorAll('[data-city="' + name + '"]').forEach((el) => el.classList.toggle("is-hot", on));
-      areaEl.querySelectorAll("[data-city]").forEach((el) => {
-        el.addEventListener("mouseenter", () => hot(el.dataset.city, true));
-        el.addEventListener("mouseleave", () => hot(el.dataset.city, false));
+      const hot = (name, on) => areaEl.querySelectorAll('[data-county="' + name + '"]').forEach((el) => el.classList.toggle("is-hot", on));
+      areaEl.querySelectorAll("[data-county]").forEach((el) => {
+        el.addEventListener("mouseenter", () => hot(el.dataset.county, true));
+        el.addEventListener("mouseleave", () => hot(el.dataset.county, false));
       });
       // Play (and replay) when the card enters view
       if ("IntersectionObserver" in window) {

@@ -9,7 +9,8 @@ site/
   index-logo-right.html   Home (Variant B: logo card pinned top-right in hero)
   index-hero-balanced.html Home (Variant C: logo top-left, hero copy split into two columns) - delete the ones you don't keep
   about.html        Mission & Approach (+ team)
-  services.html     All 7 services with anchor links
+  services.html     All 7 services with anchor links, plus a Tranquil Trails Massage Therapy callout
+  tranquil-trails.html Tranquil Trails Massage Therapy, a DBA of Durable Life Skills, Inc. (Weld County / Greeley area)
   contact.html      Contact info + lead-capture form (#lead-form)
   news.html         News & Insights: articles streamed in from RSS feeds (see "News feeds" below)
   privacy.html      Privacy notice for the website (footer link)
@@ -29,8 +30,8 @@ site/
 ```
 
 ## SEO conventions
-- **Browser tab / `<title>`:** every page starts with `DLS – …` so it is easy to spot among open tabs, then the page name, then `| Durable Life Skills, Inc.` (home: `DLS – Durable Life Skills | I/DD Care & Employment Services, Pueblo, CO`). Keep titles under ~70 characters and descriptions under ~165.
-- **Per page `<head>`:** canonical URL (`https://durablelifeskills.com/` for home, `/about.html`, `/services.html`, `/contact.html`, `/news.html`, `/privacy.html`, `/accessibility.html`), `meta robots`, Open Graph + Twitter card tags pointing at `assets/og-image.jpg`, favicon links, and one JSON-LD block (`Organization`/`LocalBusiness` + `WebSite` + the page type; home adds `FAQPage`, services adds an `ItemList` of `Service`, inner pages add `BreadcrumbList`). When the address, phone, hours, service area or services change, update the JSON-LD on all four pages as well as the visible copy.
+- **Browser tab / `<title>`:** every page starts with `DLS – …` so it is easy to spot among open tabs, then the page name, then `| Durable Life Skills, Inc.` (home: `DLS – Durable Life Skills | I/DD Care & Employment Services, Greeley, CO`). Keep titles under ~70 characters and descriptions under ~165.
+- **Per page `<head>`:** canonical URL (`https://durablelifeskills.com/` for home, `/about.html`, `/services.html`, `/contact.html`, `/news.html`, `/privacy.html`, `/accessibility.html`, `/tranquil-trails.html`), `meta robots`, Open Graph + Twitter card tags pointing at `assets/og-image.jpg`, favicon links, and one JSON-LD block (`Organization`/`LocalBusiness` + `WebSite` + the page type; home adds `FAQPage`, services adds an `ItemList` of `Service`, inner pages add `BreadcrumbList`). When the address, phone, hours, service area or services change, update the JSON-LD on every page as well as the visible copy.
 - **Home links** use `/` (not `index.html`) so the home page has a single URL. The Staff Portal link sits in the footer's bottom row beside Privacy and Accessibility and carries `rel="nofollow"`; the portal itself is `noindex`.
 - **Favicon:** the monkey alone. Tab sizes (`favicon.ico`, 16px and 32px) use the monkey's head from `assets/logo-monkey-head.png` so it stays bold in a crowded tab bar; the 192px, 512px and Apple touch icons use the full-body monkey from `assets/logo-monkey.png`. `python3 scripts/site-icons.py` rebuilds all of them plus `assets/og-image.jpg`.
 - **Images are WebP** for page speed. Add a new photo with `python3 scripts/site-images.py path/to/photo.jpg` (writes `photo.webp`; keep the original out of the repo). For a full-bleed hero, band or CTA background use `--wide` too, which adds `photo-960.webp`, and reference both in the HTML: `src="…/photo.webp" srcset="…/photo-960.webp 960w, …/photo.webp <width>w" sizes="100vw"`. Keep `width`/`height` attributes and `loading="lazy"` on everything below the fold. The share image (`og-image.jpg`) and the structured-data logo (`logo-full.png`) stay JPG/PNG because social networks and search engines expect those formats.
@@ -73,6 +74,14 @@ News on the website comes from RSS or Atom feeds that the Super Admin manages in
 - **Where a block sits.** On every page `js/main.js` asks `GET /api/public/website/feeds?page=<path>` for the blocks placed on it. A block fills the page's `<div data-feed-block="<name>">` when there is one, and its `<section data-feed-section="<name>">` takes the block's heading (`[data-feed-title]`) and introduction (`[data-feed-intro]`). A page without such a slot gets the block as its own section just before the closing call to action. A slot whose block is switched off or not placed on the page is hidden, or shows the section's `data-feed-empty` message when it has one.
 - Two slots exist today: `home-latest` (the three cards on the home page) and `news-insights` (the News & Insights page). The static cards on the home page are the fallback when the portal cannot be reached.
 
+## Buttons the portal can re-point
+Some buttons can be changed without editing a page: **Platform console → Website → Buttons and links**. Each is written into the HTML with its default label and destination and a `data-site-link="<key>"` attribute; `js/main.js` asks `GET /api/public/website/links` and applies what the Super Admin saved. A destination can be a page of this site (optionally with `#section`), an `https://` address or a `tel:` number; nothing else is accepted. If the portal cannot be reached, the button keeps what the HTML says.
+
+- `tranquil-trails-home`: the **Learn More** button in the Tranquil Trails block on the home and services pages (default: `tranquil-trails.html`).
+- `tranquil-trails-page`: the first button on `tranquil-trails.html` (default: `contact.html`).
+
+To make another button changeable, add it to `WEBSITE_LINKS` in `lib/features/src/website.ts` with the same default label and destination as the HTML, and put `data-site-link="<key>"` on the `<a>`.
+
 ## Brand tokens
 Edit `:root` at the top of `css/styles.css`. Colors were sampled from the logo:
 - Purple `#24145a` (logo rgb 32,16,80) - primary
@@ -87,6 +96,17 @@ On October 27, 2026, after review of the draft copy and image annotations across
 
 This approval covers the existing copy, staff profiles, testimonials, service descriptions, business details, and imagery. No replacement copy or photos were supplied or requested. The existing wording, images, and approved layout have therefore been preserved, and obsolete draft/replacement annotations removed. This records owner approval, not independent verification of business claims or image licensing. Earlier hero variants in `_archive/` are not part of the active site.
 
+### December 2026 revisions
+On December 8, 2026 the owner asked for these changes, relayed in writing:
+
+- **Home office.** Greeley is the home (corporate) office: 1015 37th Ave. Court, Suite 202, Greeley, CO 80634. Pueblo and Colorado Springs are where the company is rooted.
+- **Hours.** Greeley office hours are Monday to Friday, 9:00 am to 5:00 pm, lunch hour 12:00 pm to 1:00 pm, after 5:00 pm by appointment only. The structured data assumes the office is closed during the lunch hour.
+- **Service area.** Listed as counties serviced by Durable Life Skills (Weld, Larimer, El Paso, Pueblo) to match the State's listing. The "Surrounding areas" tile was removed for the same reason.
+- **Tranquil Trails Massage Therapy.** A DBA of Durable Life Skills, Inc., serving the Weld County / Greeley area only, reached on the main number (970) 893-2145. The heading and paragraph in the `.spotlight` block (home, services and `tranquil-trails.html`) are the owner's wording.
+
+**Pending owner review:** on `tranquil-trails.html`, everything below the owner's paragraph (the three benefit cards, "Who it is for" and "Where and how to book") is draft copy built from that paragraph. No massage types, session lengths, prices, insurance or licensing details are stated; the page has a marked place for the services list once the owner supplies it.
+
+**Tranquil Trails logo:** the `.spotlight__logo` card shows a text wordmark until the logo file is added. Put the PNG at `site/assets/tranquil-trails-logo.png`, run `python3 scripts/site-images.py site/assets/tranquil-trails-logo.png`, remove the PNG, and replace the `<span class="spotlight__wordmark">…</span>` in `index.html`, `services.html` and `tranquil-trails.html` with `<img src="assets/tranquil-trails-logo.webp" alt="Tranquil Trails logo" width="500" height="500" loading="lazy">`.
 
 ## Handoff to Replit (DLS-compliance-billing-system)
 
