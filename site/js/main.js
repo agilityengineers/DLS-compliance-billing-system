@@ -186,7 +186,7 @@
   /* ---------- Where We Serve: Colorado map with pins (d3 + us-atlas) ---------- */
   const mapEl = document.getElementById("area-map");
   if (mapEl && window.d3 && window.topojson) {
-    const cities = [["Pueblo","Home office",-104.6091,38.2544,"home"],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Weld County",-104.7091,40.4233],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
+    const cities = [["Pueblo","Pueblo County",-104.6091,38.2544],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Home office",-104.7091,40.4233,"home"],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
     const served = ["08101", "08041", "08123", "08069"]; // Pueblo, El Paso, Weld, Larimer
     Promise.all([
       fetch("https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/counties-10m.json").then((r) => r.json()),
@@ -213,7 +213,7 @@
       pins.append("circle").attr("class", "ring").attr("r", 8);
       pins.append("circle").attr("class", "dot").attr("r", (d) => d[4] === "home" ? 7 : 5.5);
       const leftLabel = (d) => d[0] === "Loveland" || d[0] === "Pueblo West";
-      pins.append("text").attr("x", (d) => leftLabel(d) ? -12 : 13).attr("y", (d) => d[0] === "Pueblo" ? 6 : 5)
+      pins.append("text").attr("x", (d) => leftLabel(d) ? -12 : 13).attr("y", (d) => d[4] === "home" ? 6 : 5)
         .attr("text-anchor", (d) => leftLabel(d) ? "end" : "start").text((d) => d[0]);
       // Hover sync between pins and list
       const areaEl = mapEl.closest(".area");
