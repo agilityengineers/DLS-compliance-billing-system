@@ -183,10 +183,11 @@
     sio.observe(steps);
   }
 
-  /* ---------- Where We Serve: Colorado map with pins (d3 + us-atlas) ---------- */
+  /* ---------- Counties serviced: Colorado map with pins (d3 + us-atlas) ---------- */
   const mapEl = document.getElementById("area-map");
   if (mapEl && window.d3 && window.topojson) {
-    const cities = [["Pueblo","Pueblo County",-104.6091,38.2544],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Home office",-104.7091,40.4233,"home"],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
+    // [city, county, longitude, latitude, "home" for the home office]. The county must match a data-county tile in index.html.
+    const cities = [["Pueblo","Pueblo County",-104.6091,38.2544],["Pueblo West","Pueblo County",-104.7225,38.3497],["Colorado Springs","El Paso County",-104.8214,38.8339],["Greeley","Weld County",-104.7091,40.4233,"home"],["Loveland","Larimer County",-105.0750,40.3978],["Fort Collins","Larimer County",-105.0844,40.5853]];
     const served = ["08101", "08041", "08123", "08069"]; // Pueblo, El Paso, Weld, Larimer
     Promise.all([
       fetch("https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/counties-10m.json").then((r) => r.json()),
@@ -208,19 +209,19 @@
         .attr("transform", (d) => { const p = proj([d[2], d[3]]); return "translate(" + p[0] + "," + p[1] + ")"; });
       const pins = pinPos.append("g")
         .attr("class", (d) => "pin" + (d[4] === "home" ? " is-home" : ""))
-        .attr("data-city", (d) => d[0])
+        .attr("data-county", (d) => d[1])
         .style("--d", (d, i) => (1.4 + i * 0.25) + "s");
       pins.append("circle").attr("class", "ring").attr("r", 8);
       pins.append("circle").attr("class", "dot").attr("r", (d) => d[4] === "home" ? 7 : 5.5);
       const leftLabel = (d) => d[0] === "Loveland" || d[0] === "Pueblo West";
       pins.append("text").attr("x", (d) => leftLabel(d) ? -12 : 13).attr("y", (d) => d[4] === "home" ? 6 : 5)
         .attr("text-anchor", (d) => leftLabel(d) ? "end" : "start").text((d) => d[0]);
-      // Hover sync between pins and list
+      // Hover sync between a county tile and that county's pins
       const areaEl = mapEl.closest(".area");
-      const hot = (name, on) => areaEl.querySelectorAll('[data-city="' + name + '"]').forEach((el) => el.classList.toggle("is-hot", on));
-      areaEl.querySelectorAll("[data-city]").forEach((el) => {
-        el.addEventListener("mouseenter", () => hot(el.dataset.city, true));
-        el.addEventListener("mouseleave", () => hot(el.dataset.city, false));
+      const hot = (name, on) => areaEl.querySelectorAll('[data-county="' + name + '"]').forEach((el) => el.classList.toggle("is-hot", on));
+      areaEl.querySelectorAll("[data-county]").forEach((el) => {
+        el.addEventListener("mouseenter", () => hot(el.dataset.county, true));
+        el.addEventListener("mouseleave", () => hot(el.dataset.county, false));
       });
       // Play (and replay) when the card enters view
       if ("IntersectionObserver" in window) {

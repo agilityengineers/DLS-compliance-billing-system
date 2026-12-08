@@ -472,7 +472,7 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 .area__map .pin circle.ring { fill: none; stroke: var(--gold-500); stroke-width: 2; opacity: 0; }
 .area__map .pin text { fill: #fff; font-family: var(--font-body); font-weight: 800; font-size: 15px; paint-order: stroke; stroke: rgba(26,13,66,.85); stroke-width: 3px; }
 .area__map .pin.is-hot circle.dot, .area__map .pin:hover circle.dot { fill: #fff; stroke: var(--gold-500); r: 8; }
-.area__list li[data-city] { cursor: default; transition: background .2s, border-color .2s; }
+.area__list li[data-county] { cursor: default; transition: background .2s, border-color .2s; }
 .area__list li.is-hot { background: rgba(233,177,33,.3); border-color: var(--gold-500); }
 .area.is-seen .area__map .state { animation: map-draw 1.6s cubic-bezier(.65,0,.35,1) forwards; }
 .area.is-seen .area__map .county { animation: map-fade .6s .9s ease-out forwards; }
