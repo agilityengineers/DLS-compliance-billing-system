@@ -159,6 +159,40 @@
       });
   }
 
+  /* ---------------------------------------------------------------------
+     BUTTONS THE PORTAL CAN RE-POINT
+     ---------------------------------------------------------------------
+     A button written as <a data-site-link="key" href="default">Default</a>
+     takes its label and destination from the portal (Platform console →
+     Website → Buttons and links): GET /api/public/website/links. The portal
+     only stores a page of this site, an https address or a tel: number, and
+     the same check is repeated here. If the portal cannot be reached, the
+     button keeps the label and destination written in the HTML.
+     --------------------------------------------------------------------- */
+  const siteLinkEls = document.querySelectorAll("a[data-site-link]");
+  if (siteLinkEls.length && window.fetch) {
+    const siteHref = (u) => (typeof u === "string" && (/^https:\/\/[^\s"'<>`\\]+$/i.test(u) || /^tel:\+?[0-9]{7,15}$/i.test(u) || /^(?:\/|[a-z0-9-]+\.html)(?:#[A-Za-z][A-Za-z0-9_-]*)?$/.test(u)) ? u : "");
+    fetch(API_BASE + "/api/public/website/links", { headers: { Accept: "application/json" }, credentials: "omit" })
+      .then((r) => { if (!r.ok) throw 0; return r.json(); })
+      .then((data) => {
+        const saved = {};
+        ((data && data.links) || []).forEach((l) => { if (l && typeof l.key === "string") saved[l.key] = l; });
+        siteLinkEls.forEach((el) => {
+          const link = saved[el.dataset.siteLink];
+          if (!link) return;
+          const href = siteHref(link.href);
+          if (!href) return; // not a destination this page accepts: leave the button as written
+          el.setAttribute("href", href);
+          // An outside address opens in a new tab, like the news links.
+          if (/^https:/i.test(href)) { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener"); }
+          else { el.removeAttribute("target"); el.removeAttribute("rel"); }
+          const label = typeof link.label === "string" ? link.label.trim().slice(0, 40) : "";
+          if (label) el.textContent = label;
+        });
+      })
+      .catch(() => { /* keep the defaults written in the HTML */ });
+  }
+
   /* ---------- Section eyebrows: draw in on first view ---------- */
   const eyebrows = document.querySelectorAll(".eyebrow:not(.quick__card .eyebrow)");
   if (eyebrows.length && "IntersectionObserver" in window) {

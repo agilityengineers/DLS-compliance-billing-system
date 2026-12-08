@@ -204,7 +204,7 @@ export const PLATFORM_NAV: NavSection[] = [
         label: "News feeds",
         icon: "Rss",
         capability: "platform.website",
-        description: "The RSS feeds the public website streams in, and which pages show them."
+        description: "The RSS feeds the public website streams in, which pages show them, and the website buttons you can re-point."
       }
     ]
   },

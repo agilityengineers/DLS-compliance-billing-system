@@ -74,6 +74,14 @@ News on the website comes from RSS or Atom feeds that the Super Admin manages in
 - **Where a block sits.** On every page `js/main.js` asks `GET /api/public/website/feeds?page=<path>` for the blocks placed on it. A block fills the page's `<div data-feed-block="<name>">` when there is one, and its `<section data-feed-section="<name>">` takes the block's heading (`[data-feed-title]`) and introduction (`[data-feed-intro]`). A page without such a slot gets the block as its own section just before the closing call to action. A slot whose block is switched off or not placed on the page is hidden, or shows the section's `data-feed-empty` message when it has one.
 - Two slots exist today: `home-latest` (the three cards on the home page) and `news-insights` (the News & Insights page). The static cards on the home page are the fallback when the portal cannot be reached.
 
+## Buttons the portal can re-point
+Some buttons can be changed without editing a page: **Platform console → Website → Buttons and links**. Each is written into the HTML with its default label and destination and a `data-site-link="<key>"` attribute; `js/main.js` asks `GET /api/public/website/links` and applies what the Super Admin saved. A destination can be a page of this site (optionally with `#section`), an `https://` address or a `tel:` number; nothing else is accepted. If the portal cannot be reached, the button keeps what the HTML says.
+
+- `tranquil-trails-home`: the **Learn More** button in the Tranquil Trails block on the home and services pages (default: `tranquil-trails.html`).
+- `tranquil-trails-page`: the first button on `tranquil-trails.html` (default: `contact.html`).
+
+To make another button changeable, add it to `WEBSITE_LINKS` in `lib/features/src/website.ts` with the same default label and destination as the HTML, and put `data-site-link="<key>"` on the `<a>`.
+
 ## Brand tokens
 Edit `:root` at the top of `css/styles.css`. Colors were sampled from the logo:
 - Purple `#24145a` (logo rgb 32,16,80) - primary
